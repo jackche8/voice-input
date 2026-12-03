@@ -455,8 +455,8 @@ def test_translate_blocks_hard_segments_as_items():
     assert "源语言: 英文 (en)" in body["messages"][1]["content"]
     assert "目标语言: 中文 (zh)" in body["messages"][1]["content"]
     assert "严禁返回空字符串" in body["messages"][0]["content"]
-    schema = {"type": "array", "items": {"type": "string"}, "minItems": 4, "maxItems": 4}
-    assert body["format"] == schema  # 结构化输出：条数恰为本批项数
+    schema = {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 4, "maxItems": 4}
+    assert body["format"] == schema  # 结构化输出：条数恰为本批项数，且解码期每项至少 1 字符
     assert [b.translated_text for b in done] == [
         "def main():\n    run()  # 开始",
         "安装程序下载模型权重并核对每个校验值。\n然后启动。",

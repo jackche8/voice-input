@@ -3,7 +3,8 @@
 单一职责：全屏透明窗口，在选区原位显示冻结截图与标注合成画布（选区外完全透明、恢复真实桌面），
 采用纯矢量图标主条 `AnnotateToolbar` + 按需纯圆点二级样式条 `AnnotateStyleBar`（6 色 + 3 档，
 马赛克藏色，联合高度锁锚保证主条 0px 抖动），支持自由手绘画笔与无修饰 Enter 自动复制；
-点框外不关闭；复制成功立即关闭、失败复制钮亮红框锁宽且右侧提示「复制失败」1.5s 不关；
+点框外（画布与工具条/二级条之外）、失去窗口激活或 Esc 关闭；
+复制成功立即关闭、失败复制钮亮红框锁宽且右侧提示「复制失败」1.5s 不关；
 保存成功显示路径 `theme.ANNOTATE_SAVED_FEEDBACK_MS` 后关闭、失败显示原因不关；
 复制失败与保存反馈严格四态互斥；Esc 按焦点状态裁决。纯 UI，不含文件 IO、网络或剪贴板调用。
 """
@@ -13,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol, cast
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QImage, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -35,7 +36,13 @@ from _ui_desktop.annotate_tools import (
     render_composite,
 )
 from _ui_desktop.annotate_widgets import AnnotateStyleBar, AnnotateToolbar, InlineTextEdit, is_plain_enter_event
-from _ui_desktop.mini_menu import COPY_FAILED_TEXT, has_window_keyboard_focus, place_menu, place_secondary_bar
+from _ui_desktop.mini_menu import (
+    COPY_FAILED_TEXT,
+    close_if_deactivated,
+    has_window_keyboard_focus,
+    place_menu,
+    place_secondary_bar,
+)
 
 SAVED_PREFIX = "✓ 已保存 "
 SAVE_FAILED_PREFIX = "保存失败："
@@ -418,7 +425,7 @@ class AnnotateOverlay(QWidget):
         painter.drawRect(QRectF(self._canvas).adjusted(-half, -half, half, half))
 
     # ------------------------------------------------------------------
-    # 鼠标与键盘事件（点框外不关闭；inside 模式下主条/可见二级条防穿透）
+    # 鼠标与键盘事件（点框外关闭；inside 模式下主条/可见二级条防穿透）
     # ------------------------------------------------------------------
     def _point_on_bars(self, pos: QPoint) -> bool:
         if self.toolbar.geometry().contains(pos):
@@ -446,8 +453,7 @@ class AnnotateOverlay(QWidget):
         if self._point_on_bars(pos):
             return
         if not self._canvas.contains(pos):
-            if self._text_edit is not None:
-                self._commit_text()
+            self.close()
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return
@@ -488,6 +494,10 @@ class AnnotateOverlay(QWidget):
             self._draft = replace(self._draft, end=pt)
         self._finalize_draft()
         event.accept()
+
+    def changeEvent(self, event: QEvent) -> None:
+        close_if_deactivated(self, event)
+        super().changeEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape:

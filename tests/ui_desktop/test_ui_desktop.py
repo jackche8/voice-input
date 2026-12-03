@@ -5,6 +5,7 @@ import ast
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1406,7 +1407,7 @@ def _open_annotator(
     return overlay
 
 
-def test_annotate_overlay_toolbar_placement_no_shift_and_outside_click_stays_open(
+def test_annotate_overlay_toolbar_placement_no_shift_and_outside_click_closes(
     qapp: QApplication,
 ) -> None:
     """U12 + v3.5 模板 B：309×38 纯矢量图标主条、34px 纯圆点二级条（马赛克藏色）、切工具 0px 抖动、inside 防穿透无死区、反馈变宽联动。"""
@@ -1508,41 +1509,30 @@ def test_annotate_overlay_toolbar_placement_no_shift_and_outside_click_stays_ope
         assert sub_heights == {theme.ANNOTATE_SUB_BAR_RESERVE_H_PX}
         assert mid.style_bar.reserved_height() == theme.ANNOTATE_SUB_BAR_RESERVE_H_PX
 
-        # 框外完全透明（去掉暗罩、解除冻结）；点框外消费点击但不关闭浮窗，文字输入态点框外先提交文字
+        # 框外完全透明（去掉暗罩、解除冻结）；点框外（画布与工具条之外）关闭并回调 on_closed 一次
         assert not hasattr(AnnotateOverlay, "_paint_dim_outside")
         grabbed = mid.grab().toImage()
         assert grabbed.pixelColor(20, 20).alpha() == 0
         assert grabbed.pixelColor(mid.canvas_rect().center()).alpha() == 255
         QTest.mouseClick(mid, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(20, 20))
         qapp.processEvents()
-        assert mid.isVisible() is True
-        assert closed == []
-
-        QTest.mouseClick(mid.toolbar.button("text"), Qt.MouseButton.LeftButton)
-        QTest.mouseClick(
-            mid,
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            mid.canvas_rect().topLeft() + QPoint(30, 40),
-        )
-        qapp.processEvents()
-        assert mid.is_editing_text is True and mid._text_edit is not None
-        mid._text_edit.setText("框外先提交")
-        QTest.mouseClick(mid, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(20, 20))
-        qapp.processEvents()
-        assert mid.is_editing_text is False
-        assert len(mid.operations) == 1
-        assert mid.isVisible() is True
-        assert closed == []
-
-        # 点「取消」关闭并回调 on_closed 一次
-        QTest.mouseClick(mid.toolbar.button("cancel"), Qt.MouseButton.LeftButton)
-        qapp.processEvents()
         assert mid.isVisible() is False
         assert closed == [1]
     finally:
         mid.close_silent()
         mid.deleteLater()
+
+    # 点「取消」关闭并回调 on_closed 一次
+    cancel_closed: list[int] = []
+    cancel = _open_annotator((200, 160, 480, 260), on_closed=lambda: cancel_closed.append(1))
+    try:
+        QTest.mouseClick(cancel.toolbar.button("cancel"), Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert cancel.isVisible() is False
+        assert cancel_closed == [1]
+    finally:
+        cancel.close_silent()
+        cancel.deleteLater()
 
     # 贴底翻到框上：主条紧贴选区上缘，二级条翻到主条正上方且切换工具主条 0px 抖动；透明 PNG 垫白底且 close_silent 先 hide 再 close
     transparent_img = QImage(480, 90, QImage.Format.Format_ARGB32)
@@ -1889,123 +1879,215 @@ def test_annotate_overlay_copy_and_save_feedback_and_auto_close(qapp: QApplicati
         ov_mutex_err.deleteLater()
 
 
-def test_overlays_escape_focus_arbitration_and_two_step_text_edit(qapp: QApplication) -> None:
+def test_overlays_escape_focus_arbitration_and_two_step_text_edit(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """U12（10.17 焦点裁决）：有焦点时 handle_escape 不做事仅按键事件生效；无焦点时 handle_escape 生效且连按两次均处理。"""
+    # 1. AnnotateOverlay 持有键盘焦点：文字输入中 handle_escape 不做事；按键 Esc 仅结束输入；再次 handle_escape 仍不做事；第二次按键 Esc 关闭
+    closed_focused: list[int] = []
+    ov_focused = _open_annotator((100, 100, 320, 180), on_closed=lambda: closed_focused.append(1))
+    try:
+        ov_focused.activateWindow()
+        ov_focused.setFocus()
+        qapp.processEvents()
+        assert ov_focused.isActiveWindow() is True
+
+        QTest.mouseClick(ov_focused.toolbar.button("text"), Qt.MouseButton.LeftButton)
+        QTest.mouseClick(ov_focused, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(140, 140))
+        qapp.processEvents()
+        assert ov_focused.is_editing_text is True
+        assert ov_focused._text_edit is not None
+        ov_focused._text_edit.setText("未提交")
+
+        # 全局 Esc 先到：窗口有焦点 -> 不做事
+        ov_focused.handle_escape()
+        qapp.processEvents()
+        assert ov_focused.is_editing_text is True
+        assert ov_focused.isVisible() is True
+        assert closed_focused == []
+
+        # 窗内第一次 Esc：只结束文字输入，不提交、不关闭，焦点回到浮窗
+        QTest.keyClick(ov_focused._text_edit, Qt.Key.Key_Escape)
+        qapp.processEvents()
+        assert ov_focused.is_editing_text is False
+        assert ov_focused.operations == ()
+        assert ov_focused.isVisible() is True
+        assert closed_focused == []
+
+        # 同一次物理按键若全局 Esc 晚到：浮窗仍持有焦点 -> 不做事（不会被一次按键关掉）
+        ov_focused.handle_escape()
+        qapp.processEvents()
+        assert ov_focused.isVisible() is True
+        assert closed_focused == []
+
+        # 第二次窗内 Esc：关闭浮窗
+        QTest.keyClick(ov_focused, Qt.Key.Key_Escape)
+        qapp.processEvents()
+        assert ov_focused.isVisible() is False
+        assert closed_focused == [1]
+    finally:
+        ov_focused.close_silent()
+        ov_focused.deleteLater()
+
+    # 2. AnnotateOverlay 无键盘焦点：连续两次 handle_escape（0ms 间隔，无时间去重）分别结束文字输入、关闭浮窗
+    # 无焦点用打桩：真的激活别的窗口会先触发失焦关闭，测不到 handle_escape 自身
+    monkeypatch.setattr("_ui_desktop.annotate_overlay.has_window_keyboard_focus", lambda _w: False)
+    closed_unfocused: list[int] = []
+    ov_unfocused = _open_annotator((100, 100, 320, 180), on_closed=lambda: closed_unfocused.append(1))
+    try:
+        QTest.mouseClick(ov_unfocused.toolbar.button("text"), Qt.MouseButton.LeftButton)
+        QTest.mouseClick(ov_unfocused, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(140, 140))
+        qapp.processEvents()
+        assert ov_unfocused.is_editing_text is True
+
+        ov_unfocused.handle_escape()
+        assert ov_unfocused.is_editing_text is False
+        assert ov_unfocused.isVisible() is True
+        assert closed_unfocused == []
+
+        ov_unfocused.handle_escape()
+        qapp.processEvents()
+        assert ov_unfocused.isVisible() is False
+        assert closed_unfocused == [1]
+    finally:
+        ov_unfocused.close_silent()
+        ov_unfocused.deleteLater()
+
+    # 3. InplaceTranslateOverlay 焦点裁决：有焦点时 handle_escape 不关（按键关）；无焦点时 handle_escape 直接关闭并回调
+    inplace_focused_closed: list[int] = []
+    ip_focused = _open_overlay((100, 100, 320, 180), "ocr", on_closed=lambda: inplace_focused_closed.append(1))
+    try:
+        ip_focused.activateWindow()
+        ip_focused.setFocus()
+        qapp.processEvents()
+        assert ip_focused.isActiveWindow() is True
+
+        ip_focused.handle_escape()
+        qapp.processEvents()
+        assert ip_focused.isVisible() is True
+        assert inplace_focused_closed == []
+
+        QTest.keyClick(ip_focused, Qt.Key.Key_Escape)
+        qapp.processEvents()
+        assert ip_focused.isVisible() is False
+        assert inplace_focused_closed == [1]
+    finally:
+        ip_focused.close_silent()
+        ip_focused.deleteLater()
+
+    # 无键盘焦点（同样打桩）：handle_escape 直接关闭并回调一次
+    monkeypatch.setattr("_ui_desktop.inplace_overlay.has_window_keyboard_focus", lambda _w: False)
+    inplace_unfocused_closed: list[int] = []
+    ip_unfocused = _open_overlay((100, 100, 320, 180), "ocr", on_closed=lambda: inplace_unfocused_closed.append(1))
+    try:
+        ip_unfocused.handle_escape()
+        qapp.processEvents()
+        assert ip_unfocused.isVisible() is False
+        assert inplace_unfocused_closed == [1]
+    finally:
+        ip_unfocused.close_silent()
+        ip_unfocused.deleteLater()
+
+
+def _inplace_deactivation_case(on_closed: Callable[[], None]) -> tuple[QWidget, Callable[[], None]]:
+    """结果窗与它的窗内操作（复制译文、失败后重试），窗内操作均不关窗。"""
+    retries: list[int] = []
+    overlay = _open_overlay(
+        (100, 100, 320, 180),
+        "translate",
+        on_copy_text=lambda _text: True,
+        on_retry=lambda: retries.append(1),
+        on_closed=on_closed,
+    )
+
+    def in_window_actions() -> None:
+        block = _ocr_block([_ocr_line(10, 10, 120, 16, "Settings")], translated_text="设置")
+        overlay.set_result([block], "设置", "Settings")
+        QTest.mouseClick(overlay.menu.button(COPY_TRANSLATED), Qt.MouseButton.LeftButton)
+        assert overlay.menu.button(COPY_TRANSLATED).text() == "✓ 已复制"
+        overlay.set_error("本地翻译模型连接超时")
+        QTest.mouseClick(overlay.menu.button("retry"), Qt.MouseButton.LeftButton)
+        assert retries == [1]
+
+    return overlay, in_window_actions
+
+
+def _annotate_deactivation_case(on_closed: Callable[[], None]) -> tuple[QWidget, Callable[[], None]]:
+    """标注窗与它的窗内操作（文字工具、点画布、输入、切颜色、无修饰 Enter 提交文字、切工具），窗内操作均不关窗。"""
+    overlay = _open_annotator((100, 100, 320, 180), on_closed=on_closed)
+
+    def in_window_actions() -> None:
+        QTest.mouseClick(overlay.toolbar.button("text"), Qt.MouseButton.LeftButton)
+        QTest.mouseClick(
+            overlay,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            overlay.canvas_rect().topLeft() + QPoint(30, 40),
+        )
+        assert overlay._text_edit is not None
+        QTest.keyClicks(overlay._text_edit, "abc")
+        QTest.mouseClick(overlay.style_bar.swatch_button("#2f81f7"), Qt.MouseButton.LeftButton)
+        assert overlay.is_editing_text is True
+        QTest.keyClick(overlay._text_edit, Qt.Key.Key_Return)
+        assert overlay.is_editing_text is False
+        assert [(op.tool, op.text, op.color) for op in overlay.operations] == [("text", "abc", "#2f81f7")]
+        QTest.mouseClick(overlay.toolbar.button("rect"), Qt.MouseButton.LeftButton)
+        assert overlay.current_tool == "rect"
+
+    return overlay, in_window_actions
+
+
+@pytest.mark.parametrize(
+    "open_case",
+    [
+        pytest.param(_inplace_deactivation_case, id="inplace"),
+        pytest.param(_annotate_deactivation_case, id="annotate"),
+    ],
+)
+def test_overlays_close_once_on_deactivation(
+    qapp: QApplication,
+    open_case: Callable[[Callable[[], None]], tuple[QWidget, Callable[[], None]]],
+) -> None:
+    """决策 #26：窗内操作不关；激活其它窗口即关闭且 on_closed 恰一次；close_silent 后再失活不回调。"""
     other = QWidget()
-    other.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     other.setGeometry(0, 0, 120, 80)
     other.show()
     try:
-        # 1. AnnotateOverlay 持有键盘焦点：文字输入中 handle_escape 不做事；按键 Esc 仅结束输入；再次 handle_escape 仍不做事；第二次按键 Esc 关闭
-        closed_focused: list[int] = []
-        ov_focused = _open_annotator((100, 100, 320, 180), on_closed=lambda: closed_focused.append(1))
+        closed: list[int] = []
+        overlay, in_window_actions = open_case(lambda: closed.append(1))
         try:
-            ov_focused.activateWindow()
-            ov_focused.setFocus()
+            overlay.activateWindow()
             qapp.processEvents()
-            assert ov_focused.isActiveWindow() is True
-
-            QTest.mouseClick(ov_focused.toolbar.button("text"), Qt.MouseButton.LeftButton)
-            QTest.mouseClick(ov_focused, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(140, 140))
+            assert overlay.isActiveWindow() is True
+            in_window_actions()
             qapp.processEvents()
-            assert ov_focused.is_editing_text is True
-            assert ov_focused._text_edit is not None
-            ov_focused._text_edit.setText("未提交")
-
-            # 全局 Esc 先到：窗口有焦点 -> 不做事
-            ov_focused.handle_escape()
-            qapp.processEvents()
-            assert ov_focused.is_editing_text is True
-            assert ov_focused.isVisible() is True
-            assert closed_focused == []
-
-            # 窗内第一次 Esc：只结束文字输入，不提交、不关闭，焦点回到浮窗
-            QTest.keyClick(ov_focused._text_edit, Qt.Key.Key_Escape)
-            qapp.processEvents()
-            assert ov_focused.is_editing_text is False
-            assert ov_focused.operations == ()
-            assert ov_focused.isVisible() is True
-            assert closed_focused == []
-
-            # 同一次物理按键若全局 Esc 晚到：浮窗仍持有焦点 -> 不做事（不会被一次按键关掉）
-            ov_focused.handle_escape()
-            qapp.processEvents()
-            assert ov_focused.isVisible() is True
-            assert closed_focused == []
-
-            # 第二次窗内 Esc：关闭浮窗
-            QTest.keyClick(ov_focused, Qt.Key.Key_Escape)
-            qapp.processEvents()
-            assert ov_focused.isVisible() is False
-            assert closed_focused == [1]
-        finally:
-            ov_focused.close_silent()
-            ov_focused.deleteLater()
-
-        # 2. AnnotateOverlay 无键盘焦点：连续两次 handle_escape（0ms 间隔，无时间去重）分别结束文字输入、关闭浮窗
-        closed_unfocused: list[int] = []
-        ov_unfocused = _open_annotator((100, 100, 320, 180), on_closed=lambda: closed_unfocused.append(1))
-        try:
-            QTest.mouseClick(ov_unfocused.toolbar.button("text"), Qt.MouseButton.LeftButton)
-            QTest.mouseClick(ov_unfocused, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(140, 140))
-            qapp.processEvents()
-            assert ov_unfocused.is_editing_text is True
+            assert overlay.isActiveWindow() is True
+            assert overlay.isVisible() is True
+            assert closed == []
 
             other.activateWindow()
-            other.setFocus()
             qapp.processEvents()
-            assert ov_unfocused.isActiveWindow() is False
-
-            ov_unfocused.handle_escape()
-            assert ov_unfocused.is_editing_text is False
-            assert ov_unfocused.isVisible() is True
-            assert closed_unfocused == []
-
-            ov_unfocused.handle_escape()
-            qapp.processEvents()
-            assert ov_unfocused.isVisible() is False
-            assert closed_unfocused == [1]
+            assert other.isActiveWindow() is True
+            assert overlay.isVisible() is False
+            assert closed == [1]
         finally:
-            ov_unfocused.close_silent()
-            ov_unfocused.deleteLater()
+            overlay.close_silent()
+            overlay.deleteLater()
 
-        # 3. InplaceTranslateOverlay 焦点裁决：有焦点时 handle_escape 不关（按键关）；无焦点时 handle_escape 直接关闭并回调
-        inplace_focused_closed: list[int] = []
-        ip_focused = _open_overlay((100, 100, 320, 180), "ocr", on_closed=lambda: inplace_focused_closed.append(1))
+        silent_closed: list[int] = []
+        silent, _in_window_actions = open_case(lambda: silent_closed.append(1))
         try:
-            ip_focused.activateWindow()
-            ip_focused.setFocus()
+            silent.activateWindow()
             qapp.processEvents()
-            assert ip_focused.isActiveWindow() is True
-
-            ip_focused.handle_escape()
-            qapp.processEvents()
-            assert ip_focused.isVisible() is True
-            assert inplace_focused_closed == []
-
-            QTest.keyClick(ip_focused, Qt.Key.Key_Escape)
-            qapp.processEvents()
-            assert ip_focused.isVisible() is False
-            assert inplace_focused_closed == [1]
-        finally:
-            ip_focused.close_silent()
-            ip_focused.deleteLater()
-
-        inplace_unfocused_closed: list[int] = []
-        ip_unfocused = _open_overlay((100, 100, 320, 180), "ocr", on_closed=lambda: inplace_unfocused_closed.append(1))
-        try:
+            assert silent.isActiveWindow() is True
+            silent.close_silent()
             other.activateWindow()
-            other.setFocus()
             qapp.processEvents()
-            assert ip_unfocused.isActiveWindow() is False
-
-            ip_unfocused.handle_escape()
-            qapp.processEvents()
-            assert ip_unfocused.isVisible() is False
-            assert inplace_unfocused_closed == [1]
+            assert other.isActiveWindow() is True
+            assert silent.isVisible() is False
+            assert silent_closed == []
         finally:
-            ip_unfocused.close_silent()
-            ip_unfocused.deleteLater()
+            silent.deleteLater()
     finally:
         other.close()
         other.deleteLater()

@@ -21,8 +21,10 @@ from _platform._win32_api import (
     CF_DIB,
     CF_HDROP,
     CF_UNICODETEXT,
+    DWMWA_TRANSITIONS_FORCEDISABLED,
     CtypesWin32Api,
     _configure_win32_signatures,
+    disable_dwm_transitions,
     read_win32_modifier_mask,
     set_windows_app_user_model_id,
 )
@@ -202,17 +204,11 @@ def test_detect_os_and_factory_protocol():
 
 
 # ---------------------------------------------------------------------------
-# 2. LinuxPlatformAdapter 契约测试（X11 mss 全屏抓屏、Wayland Portal 整屏与回退 mss、注入与四键）
+# 2. LinuxPlatformAdapter 契约测试（X11 mss 全屏抓屏、注入与四键；Wayland 只走 Portal 见全屏抓拍契约测试）
 # ---------------------------------------------------------------------------
 
 
 def test_linux_adapter_capture_focus_inject_and_hotkeys(tmp_path):
-    from PIL import Image
-
-    buf = io.BytesIO()
-    Image.new("RGB", (64, 36), (12, 34, 56)).save(buf, format="PNG")
-    portal_png = buf.getvalue()
-
     # X11 直接使用 mss 抓取全虚拟桌面（monitors[0]）
     adapter_x11 = LinuxPlatformAdapter(
         environ={"XDG_SESSION_TYPE": "x11"},
@@ -226,29 +222,6 @@ def test_linux_adapter_capture_focus_inject_and_hotkeys(tmp_path):
     assert shot_x11.virtual_rect == (-1920, -120, 3840, 1200)
     focus = adapter_x11.current_focus()
     assert focus == FocusTarget(focus_id="501", app_id="kitty", is_terminal=True, is_self=False)
-
-    # Wayland 优先 Portal 整屏抓拍，Portal 异常自动回退 mss
-    adapter_wl_ok = LinuxPlatformAdapter(
-        environ={"XDG_SESSION_TYPE": "wayland"},
-        portal_capture_fn=lambda: ScreenCapture(png_bytes=portal_png, virtual_rect=(0, 0, 64, 36)),
-        mss_factory=_FakeMss,
-        uinput_factory=None,
-    )
-    wl_shot = adapter_wl_ok.capture_screen()
-    assert wl_shot == ScreenCapture(png_bytes=portal_png, virtual_rect=(0, 0, 64, 36))
-
-    def _fail_portal():
-        raise RuntimeError("portal denied")
-
-    adapter_wl_fb = LinuxPlatformAdapter(
-        environ={"XDG_SESSION_TYPE": "wayland"},
-        portal_capture_fn=_fail_portal,
-        mss_factory=lambda: _FakeMss({"left": 0, "top": 0, "width": 1920, "height": 1080}),
-        uinput_factory=None,
-    )
-    shot_fb = adapter_wl_fb.capture_screen()
-    assert shot_fb.png_bytes.startswith(b"\x89PNG")
-    assert shot_fb.virtual_rect == (0, 0, 1920, 1080)
 
     # Linux 注入：焦点不匹配拦截、自窗口拦截、以及正常粘贴
     state = {"focus": FocusedWindowInfo(window_id=501, wm_class=("firefox", "Firefox"))}
@@ -1092,7 +1065,7 @@ def test_sound_device_source_single_source_in_platform_common():
 
 
 def test_capture_screen_and_crop_across_linux_windows_macos(tmp_path: Path):
-    """三端全屏抓拍与唯一裁切口契约：X11/Win/Mac 优先 mss 抓 monitors[0]，Wayland 优先 Portal 整屏并回退 mss，
+    """三端全屏抓拍与唯一裁切口契约：X11/Win/Mac 优先 mss 抓 monitors[0]，Wayland 只走 Portal 整屏且失败原样报错，
     macOS 兜底 screencapture -x 全屏；crop_png_region 覆盖 200%/150% HiDPI、负坐标多屏与越界钳制。"""
     from types import SimpleNamespace
     from PIL import Image
@@ -1185,43 +1158,41 @@ def test_capture_screen_and_crop_across_linux_windows_macos(tmp_path: Path):
     assert shot_mac_mss.virtual_rect == (0, 0, 1512, 982)
     assert grabbed_boxes[-1] == {"left": 0, "top": 0, "width": 1512, "height": 982}
 
-    # 3. Linux Wayland：优先 Portal 整屏；Portal 失败或返回空字节回退 mss；双败抛出含 Portal 与 mss 的 RuntimeError
+    # 3. Linux Wayland：只走 Portal 整屏；Portal 返回空字节或报错均原样抛出，绝不调用 mss（XWayland 下 mss 只抓到纯黑）
+    mss_calls: list[int] = []
+
+    def _forbid_mss():
+        mss_calls.append(1)
+        raise AssertionError("Wayland 不得调用 mss 抓屏")
+
     linux_wl = LinuxPlatformAdapter(
         environ={"XDG_SESSION_TYPE": "wayland"},
         portal_capture_fn=lambda: ScreenCapture(png_bytes=full_png, virtual_rect=(0, 0, 800, 600)),
+        mss_factory=_forbid_mss,
         uinput_factory=None,
     )
-    shot_wl = linux_wl.capture_screen()
-    assert shot_wl == ScreenCapture(png_bytes=full_png, virtual_rect=(0, 0, 800, 600))
+    assert linux_wl.capture_screen() == ScreenCapture(png_bytes=full_png, virtual_rect=(0, 0, 800, 600))
 
     linux_wl_empty = LinuxPlatformAdapter(
         environ={"XDG_SESSION_TYPE": "wayland"},
         portal_capture_fn=lambda: ScreenCapture(png_bytes=b"", virtual_rect=(0, 0, 800, 600)),
-        mss_factory=_make_mss_factory({"left": 0, "top": 0, "width": 1920, "height": 1080}),
+        mss_factory=_forbid_mss,
         uinput_factory=None,
     )
-    shot_wl_empty_fb = linux_wl_empty.capture_screen()
-    assert shot_wl_empty_fb.png_bytes.startswith(b"\x89PNG")
-    assert shot_wl_empty_fb.virtual_rect == (0, 0, 1920, 1080)
+    with pytest.raises(RuntimeError, match="^Wayland Portal Screenshot 返回空 PNG$"):
+        linux_wl_empty.capture_screen()
 
-    linux_wl_fb = LinuxPlatformAdapter(
+    portal_denied = RuntimeError("Wayland Portal Screenshot 被拒绝 (response=2)")
+    linux_wl_denied = LinuxPlatformAdapter(
         environ={"XDG_SESSION_TYPE": "wayland"},
-        portal_capture_fn=lambda: (_ for _ in ()).throw(RuntimeError("portal denied")),
-        mss_factory=_make_mss_factory({"left": 0, "top": 0, "width": 3840, "height": 2160}),
+        portal_capture_fn=lambda: (_ for _ in ()).throw(portal_denied),
+        mss_factory=_forbid_mss,
         uinput_factory=None,
     )
-    shot_wl_fb = linux_wl_fb.capture_screen()
-    assert shot_wl_fb.png_bytes.startswith(b"\x89PNG")
-    assert shot_wl_fb.virtual_rect == (0, 0, 3840, 2160)
-
-    linux_wl_both_fail = LinuxPlatformAdapter(
-        environ={"XDG_SESSION_TYPE": "wayland"},
-        portal_capture_fn=lambda: (_ for _ in ()).throw(RuntimeError("portal denied")),
-        mss_factory=lambda: (_ for _ in ()).throw(RuntimeError("mss unavailable")),
-        uinput_factory=None,
-    )
-    with pytest.raises(RuntimeError, match="Portal.*mss"):
-        linux_wl_both_fail.capture_screen()
+    with pytest.raises(RuntimeError) as denied:
+        linux_wl_denied.capture_screen()
+    assert denied.value is portal_denied
+    assert mss_calls == []
 
     # 4. macOS mss 失败时回退 screencapture -x <tmp_png>（全屏抓取、清理临时文件、缺失命令显式报错）
     seen_cmds: list[list[str]] = []
@@ -1698,6 +1669,35 @@ def test_set_windows_app_user_model_id_ctypes_signature_and_guards(monkeypatch):
 
     rc["value"] = -2147467259  # E_FAIL
     assert set_windows_app_user_model_id("io.github.jackche8.ollama-voice-input", shell32=shell32) is False
+
+
+def test_disable_dwm_transitions_ctypes_signature_and_guards(monkeypatch):
+    from _platform import _win32_api as win32_mod
+
+    # 非 Windows 且未注入 dwmapi：无操作，且绝不取原生句柄（取 HWND 会提前创建原生窗口）
+    monkeypatch.setattr(win32_mod.os, "name", "posix")
+    asked: list[int] = []
+    assert disable_dwm_transitions(lambda: asked.append(1) or 0x51E1) is False
+    assert asked == []
+
+    seen: list[tuple[int, int, int, int]] = []
+    rc = {"value": 0}
+
+    def fake_set_attribute(hwnd, attribute, value_ref, size):
+        seen.append((hwnd, attribute, value_ref._obj.value, size))
+        return rc["value"]
+
+    dwmapi = _FakeWinDll({"DwmSetWindowAttribute": fake_set_attribute})
+    assert disable_dwm_transitions(lambda: 0x51E1, dwmapi=dwmapi) is True
+    fn = dwmapi.DwmSetWindowAttribute
+    assert fn.argtypes == [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    assert fn.restype is ctypes.c_long
+    assert DWMWA_TRANSITIONS_FORCEDISABLED == 3  # Win32 DWMWINDOWATTRIBUTE 固定值
+    assert seen == [(0x51E1, 3, 1, ctypes.sizeof(wintypes.BOOL))]
+
+    rc["value"] = -2147467259  # E_FAIL：显式失败，不静默
+    with pytest.raises(OSError, match=r"hwnd=0x51e1.*HRESULT=0x80004005"):
+        disable_dwm_transitions(lambda: 0x51E1, dwmapi=dwmapi)
 
 
 # ---------------------------------------------------------------------------

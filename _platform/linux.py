@@ -229,24 +229,16 @@ class LinuxPlatformAdapter:
         return self._paste_backend
 
     def capture_screen(self) -> ScreenCapture:
-        """全屏抓屏：非 Wayland 直走 `mss` 抓取虚拟桌面；Wayland 优先 Portal 整屏，失败回退 `mss`。"""
+        """全屏抓屏：非 Wayland 直走 `mss` 抓取虚拟桌面；Wayland 只走 Portal 整屏，失败原样抛出 Portal 原因。
+
+        Wayland 下 `mss`（经 XWayland）读不到其它 Wayland 客户端的画面，只会得到纯黑整屏，故不作回退。
+        """
         if self.session_type != "wayland":
             return capture_screen_mss(self._mss_factory)
-
-        portal_err: Exception | None = None
-        try:
-            shot = self._portal_capture_fn()
-            if not shot.png_bytes:
-                raise RuntimeError("Wayland Portal Screenshot 返回空 PNG")
-            return shot
-        except Exception as exc:
-            portal_err = exc
-        try:
-            return capture_screen_mss(self._mss_factory)
-        except Exception as mss_exc:
-            raise RuntimeError(
-                f"Wayland 全屏抓屏失败：Portal ({portal_err}) 与 mss 回退 ({mss_exc}) 均不可用"
-            ) from mss_exc
+        shot = self._portal_capture_fn()
+        if not shot.png_bytes:
+            raise RuntimeError("Wayland Portal Screenshot 返回空 PNG")
+        return shot
 
     def current_focus(self) -> FocusTarget:
         info = self._window_probe()

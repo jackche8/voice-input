@@ -2,7 +2,7 @@
 
 单一职责：与框选器同一形态的全屏透明窗口——在选区位置画截图、每块 86% 采样底色贴片与逐行文字
 （OCR 模式画回原行框，翻译模式按段首槽位排版，见 `inplace_layout.py`），框下迷你菜单见 `mini_menu.py`；
-点框外空白（点击在本窗消费，不到下层程序）或 Esc 关闭，其它键（含 Ctrl+C）不关。
+点框外空白（点击在本窗消费）、失去窗口激活或 Esc 关闭，其它键（含 Ctrl+C）不关。
 纯 UI：不含网络、OCR、剪贴板，也不自行拼接全文。
 """
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -26,7 +26,14 @@ from PySide6.QtWidgets import QWidget
 from _contracts import OcrTextBlock
 from _ui_desktop import theme
 from _ui_desktop.inplace_layout import BlockLayout, layout_ocr_block, layout_translated_block, row_font
-from _ui_desktop.mini_menu import COPY_OCR, COPY_TRANSLATED, MiniMenu, has_window_keyboard_focus, place_menu
+from _ui_desktop.mini_menu import (
+    COPY_OCR,
+    COPY_TRANSLATED,
+    MiniMenu,
+    close_if_deactivated,
+    has_window_keyboard_focus,
+    place_menu,
+)
 from _ui_desktop.voice_bar_motion import FrameTicker, ease_out
 
 MODES = ("translate", "ocr")
@@ -243,7 +250,7 @@ class InplaceTranslateOverlay(QWidget):
                 painter.drawText(QPointF(row.x, row.baseline), row.text)
 
     # ------------------------------------------------------------------
-    # 关闭：点框外空白 / Esc
+    # 关闭：点框外空白 / 失去激活 / Esc
     # ------------------------------------------------------------------
     def mousePressEvent(self, event: QMouseEvent) -> None:
         event.accept()
@@ -251,6 +258,10 @@ class InplaceTranslateOverlay(QWidget):
         if self._canvas.contains(pos) or self.menu.geometry().contains(pos):
             return
         self.close()
+
+    def changeEvent(self, event: QEvent) -> None:
+        close_if_deactivated(self, event)
+        super().changeEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape:

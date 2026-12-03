@@ -2,14 +2,15 @@
 
 单一职责：按模式与状态出按钮（OCR「复制」/ 翻译「复制译文 · 复制原文」/ 失败「重试」/
 加载中转圈提示），按复制回调的返回值如实显示「✓ 已复制」或「复制失败」，
-并提供悬浮条共享构造原语与「框下 → 框上 → 框内底部」避让定位算法（含模板 B 二级样式条定位）。
+并提供悬浮条共享构造原语与「框下 → 框上 → 框内底部」避让定位算法（含模板 B 二级样式条定位），
+以及原位浮窗与标注窗共用的窗口焦点工具（键盘焦点裁决、失去窗口激活即关闭）。
 纯 UI：QFrame + QPushButton，样式来自 `theme.float_bar_stylesheet()`，通过回调派发意图。
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QHideEvent, QPainter, QPaintEvent, QPen, QShowEvent
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
@@ -216,6 +217,20 @@ def has_window_keyboard_focus(window: QWidget) -> bool:
         return False
     focus = QApplication.focusWidget()
     return focus is not None and (focus is window or window.isAncestorOf(focus))
+
+
+def close_if_deactivated(window: QWidget, event: QEvent) -> None:
+    """窗口失去激活（点了别的程序、Alt+Tab 等）即关闭；供浮窗 changeEvent 调用。
+
+    已隐藏时跳过：close / close_silent 隐藏窗口本身也会引发一次失活，不能再走一遍关闭。
+    比对 `QApplication.activeWindow()` 而非 `isActiveWindow()`：macOS 原生样式开启 SH_Widget_ShareActivation，无父 Tool 窗口恒报活动。
+    """
+    if (
+        event.type() == QEvent.Type.ActivationChange
+        and window.isVisible()
+        and QApplication.activeWindow() is not window
+    ):
+        window.close()
 
 
 def place_menu(

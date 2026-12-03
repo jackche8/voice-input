@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from _contracts import OcrTextBlock, OcrTextLine
 from _ocr import DEFAULT_OCR_LANG, get_cached_languages
 from _ocr_layout import extract_ocr_layout
 from _ollama import DEFAULT_OLLAMA_BASE_URL, OllamaClient
@@ -117,3 +118,22 @@ def test_real_qwen35_4b_translates_ocr_screens_in_budget_batches(name: str) -> N
             assert "".join(code_t.split()) == "".join(code.split()), (source, translated)
             if comment:
                 assert comment_t != comment and any(is_cjk_or_fullwidth(ch) for ch in comment_t), (source, translated)
+
+
+def test_real_qwen35_4b_translate_blocks_accepts_non_empty_item_schema() -> None:
+    """A1 真链路：真实 qwen3.5:4b 经 translate_blocks 接受「每项非空」结构化输出，版本号等项不再回空串使整屏失败。"""
+    present, reason = _4b_present()
+    if not present:
+        pytest.skip(reason)
+    texts = ["Settings", "Open file", "v2.1.0", "Cancel"]
+    blocks = [
+        OcrTextBlock(bbox=(10, 10 + 30 * i, 120, 16), lines=[OcrTextLine(bbox=(10, 10 + 30 * i, 120, 16), text=text)],
+                     ocr_text=text)
+        for i, text in enumerate(texts)
+    ]
+    url = os.environ.get("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL).rstrip("/")
+    with OllamaClient(base_url=url, timeout_s=DESKTOP_READ_TIMEOUT_S) as client:
+        done = translate_blocks(blocks, source_lang="en", target_lang="zh", lang_pair="zh-en", client=client,
+                                model="qwen3.5:4b")
+    print(f"\n[non-empty schema] {[block.translated_text for block in done]}")
+    assert all(block.translated_text.strip() for block in done)

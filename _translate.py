@@ -3,7 +3,8 @@
 单段/长文本翻译：先对全文唯一判定一次方向，再按 token 预算沿「空行段落→单换行→句末标点→空白→硬切」切块保留分隔符，
 逐块直调 `chat_reply()` 校验 `done_reason != "length"` 并精确拼回。
 OCR 块翻译：翻译项 = 各块的硬行段（`_ocr_text.block_segments`），先跳过无自然语言字符的纯符号/纯数字/纯空白行段
-并原位保留，仅对有效项按 token 预算切批，用结构化输出约束模型；条数不符、译文含换行、有效项为空、输出被截断均按
+并原位保留，仅对有效项按 token 预算切批，用结构化输出约束条数与每项非空（解码期 `minLength: 1`，模型对符号/版本号等
+项不再回空串）；条数不符、译文含换行、有效项为空、输出被截断均按
 `translate_failed` 失败（不顺延、不兜底）；各块译文按原硬行段缩进逐行拼回（`_ocr_text.block_translated_text`）。
 """
 from __future__ import annotations
@@ -386,7 +387,7 @@ def _batches(items: list[str]) -> list[list[str]]:
 
 
 def _array_schema(count: int) -> dict[str, Any]:
-    return {"type": "array", "items": {"type": "string"}, "minItems": count, "maxItems": count}
+    return {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": count, "maxItems": count}
 
 
 def _translate_batch(
