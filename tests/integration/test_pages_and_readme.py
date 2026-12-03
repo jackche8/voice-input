@@ -156,8 +156,34 @@ def _parse_release_object(site_js: str) -> dict[str, Any]:
     return {"version": ver_m.group(1), "repo": repo_m.group(1), "assets": assets}
 
 
+def _gif_extension_blocks(raw: bytes) -> list[tuple[int, bytes]]:
+    """按 GIF 块结构逐块走完整个文件，返回每个扩展块的 (标签, 应用扩展标识)；结构不完整即失败。"""
+    def table_size(flags: int) -> int:
+        return 3 * 2 ** ((flags & 0x07) + 1) if flags & 0x80 else 0
+
+    def skip_sub_blocks(pos: int) -> int:
+        while raw[pos]:
+            pos += raw[pos] + 1
+        return pos + 1
+
+    pos = 13 + table_size(raw[10])
+    extensions: list[tuple[int, bytes]] = []
+    while raw[pos] != 0x3B:
+        if raw[pos] == 0x21:
+            label = raw[pos + 1]
+            first = raw[pos + 3 : pos + 3 + raw[pos + 2]]
+            extensions.append((label, first[:11] if label == 0xFF else b""))
+            pos = skip_sub_blocks(pos + 2)
+        elif raw[pos] == 0x2C:
+            pos = skip_sub_blocks(pos + 10 + table_size(raw[pos + 9]) + 1)
+        else:
+            pytest.fail(f"GIF 第 {pos} 字节出现未知块类型 {raw[pos]:#04x}")
+    assert pos + 1 == len(raw), f"GIF 结束符后仍有 {len(raw) - pos - 1} 字节"
+    return extensions
+
+
 # ---------------------------------------------------------------------------
-# 1. 单源实机截图尺寸、体积、不透明、去重与隐私校验
+# 1. 单源实机截图与演示动图的尺寸、体积、不透明、去重与隐私校验
 # ---------------------------------------------------------------------------
 def test_site_assets_dimensions_budget_and_privacy() -> None:
     expected_specs = {
@@ -211,6 +237,19 @@ def test_site_assets_dimensions_budget_and_privacy() -> None:
             continue
         digest = hashlib.sha256(repo_file.read_bytes()).hexdigest()
         assert digest not in target_hash_set, f"发现单源实机图的重复副本：{repo_file}"
+
+    # 截屏原位翻译演示动图：GIF89a、多帧无限循环、尺寸与体积预算、只含图形控制与循环扩展（无注释/元数据块）、无隐私特征
+    gif_path = ASSETS_DIR / "inplace-translate-demo.gif"
+    gif_raw = gif_path.read_bytes()
+    assert gif_raw[:6] == b"GIF89a", f"{gif_path.name} 不是 GIF89a 头"
+    assert len(gif_raw) <= 1536 * 1024, f"{gif_path.name} 超出 1.5MB 预算：{len(gif_raw)}B"
+    with Image.open(gif_path) as im:
+        assert im.size == (1280, 720), f"{gif_path.name} 尺寸 {im.size} != (1280, 720)"
+        assert im.n_frames > 1, f"{gif_path.name} 只有 {im.n_frames} 帧，不是动图"
+        assert im.info.get("loop") == 0, f"{gif_path.name} 未设置无限循环：loop={im.info.get('loop')!r}"
+        validate_png_privacy(gif_path, gif_raw, im.info)
+    extensions = set(_gif_extension_blocks(gif_raw))
+    assert extensions <= {(0xF9, b""), (0xFF, b"NETSCAPE2.0")}, f"{gif_path.name} 含注释或元数据扩展块：{extensions}"
 
 
 # ---------------------------------------------------------------------------
@@ -750,6 +789,7 @@ def test_bilingual_readme_links_hotkeys_downloads_and_license() -> None:
     specs = (
         (
             README_ZH,
+            "## 🖼️ 实机界面一览",
             (
                 "[English](README.en.md)",
                 PAGES_URL,
@@ -761,6 +801,7 @@ def test_bilingual_readme_links_hotkeys_downloads_and_license() -> None:
         ),
         (
             README_EN,
+            "## 🖼️ Real App Screenshots",
             (
                 "[简体中文](README.md)",
                 f"{PAGES_URL}?lang=en",
@@ -772,7 +813,7 @@ def test_bilingual_readme_links_hotkeys_downloads_and_license() -> None:
         ),
     )
 
-    for readme_path, lang_tokens in specs:
+    for readme_path, gallery_heading, lang_tokens in specs:
         text = readme_path.read_text(encoding="utf-8")
         name = readme_path.name
         readme_violations, _ = validate_text_privacy(text, name)
@@ -799,6 +840,13 @@ def test_bilingual_readme_links_hotkeys_downloads_and_license() -> None:
         assert 'srcset="docs/site/assets/workbench-dark.png"' in text
         assert 'srcset="docs/site/assets/workbench-light.png"' in text
         assert 'src="docs/site/assets/annotate-icons.png"' in text
+        # 实机界面一览首位是截屏原位翻译演示动图
+        assert gallery_heading in text, f"{name} 缺少实机界面一览标题 {gallery_heading!r}"
+        gallery = text.split(gallery_heading, 1)[1].split("\n---\n", 1)[0]
+        first_image = re.search(r'(?:src|srcset)="([^"]+)"', gallery)
+        assert first_image is not None and first_image.group(1) == "docs/site/assets/inplace-translate-demo.gif", (
+            f"{name} 实机界面一览首图应为截屏原位翻译动图，实际 {first_image and first_image.group(1)!r}"
+        )
         summaries = list(re.finditer(r"</summary>", text))
         assert summaries, f"{name} 应包含 <details><summary> 折叠指引"
         for m in summaries:

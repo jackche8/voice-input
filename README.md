@@ -26,6 +26,10 @@
 
 ## 🖼️ 实机界面一览
 
+### 截屏原位翻译（`Ctrl+Alt+X` · 红十字框选，本地识别翻译后译文贴回原位）
+
+<img src="docs/site/assets/inplace-translate-demo.gif" alt="Ollama Voice Input — 截屏原位翻译演示：红十字框选英文界面，本地模型译文按原行位置贴回" width="100%" />
+
 ### Voice Studio 双向翻译与 OCR 工作台（自动适配 GitHub 浅/深主题）
 
 <picture>

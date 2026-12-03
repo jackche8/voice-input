@@ -26,6 +26,10 @@ Hold hotkey to speak → `Qwen3-ASR 1.7B` streaming recognition → local `qwen3
 
 ## 🖼️ Real App Screenshots
 
+### In-Place Screenshot Translation (`Ctrl+Alt+X` · Red-Crosshair Selection, Local OCR & Translation Laid Back In Place)
+
+<img src="docs/site/assets/inplace-translate-demo.gif" alt="Ollama Voice Input — In-place screenshot translation demo: select an English UI with the red crosshair and the local model's translation is laid back over the original lines" width="100%" />
+
 ### Voice Studio Bidirectional Translate & OCR Workbench (Auto-Adapts to Light / Dark Theme)
 
 <picture>
