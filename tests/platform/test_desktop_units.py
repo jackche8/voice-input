@@ -845,8 +845,7 @@ def test_capture_flow_old_overlay_dismiss_cancellation_and_exception_cleanup():
 
 
 def test_ui_bridge_configure_qt_platform_env_and_open_frozen_selector(monkeypatch):
-    """P2-4：覆盖 configure_qt_platform_env、open_frozen_selector 与 open_translate_overlay / open_annotator 的单屏/多屏与 repaint 契约，
-    三条打开路径都在任何 show 之前先交本窗原生句柄关闭 DWM 过渡动画。"""
+    """P2-4：覆盖 configure_qt_platform_env、open_frozen_selector 与 open_translate_overlay / open_annotator 的单屏/多屏与 repaint 契约。"""
     import os
     import sys
 
@@ -880,24 +879,13 @@ def test_ui_bridge_configure_qt_platform_env_and_open_frozen_selector(monkeypatc
     configure_qt_platform_env()
     assert "QT_QPA_PLATFORM" not in os.environ
 
-    # 5. open_frozen_selector：透传 frozen_png；单屏 showFullScreen、多屏 show，且顺序严格为 dwm -> show* -> raise_ -> activateWindow -> repaint
+    # 5. open_frozen_selector：透传 frozen_png；单屏 showFullScreen、多屏 show，且顺序严格为 show* -> raise_ -> activateWindow -> repaint
     calls: list[str] = []
     seen_kwargs: list[dict] = []
-    dwm_handles: list[int] = []
-
-    def record_dwm(native_handle) -> bool:
-        calls.append("dwm")
-        dwm_handles.append(native_handle())
-        return False
-
-    monkeypatch.setattr(ui_bridge_mod, "disable_dwm_transitions", record_dwm)
 
     class DummySelector:
         def __init__(self, **kw) -> None:
             seen_kwargs.append(kw)
-
-        def winId(self) -> int:
-            return 0x51E1
 
         def showFullScreen(self) -> None:
             calls.append("showFullScreen")
@@ -926,13 +914,13 @@ def test_ui_bridge_configure_qt_platform_env_and_open_frozen_selector(monkeypatc
         "on_selected": on_sel,
         "on_cancelled": on_cancel,
     }
-    assert calls == ["dwm", "showFullScreen", "raise_", "activateWindow", "repaint"]
+    assert calls == ["showFullScreen", "raise_", "activateWindow", "repaint"]
 
     calls.clear()
     multi_app = type("MultiApp", (), {"screens": lambda self: [object(), object()]})()
     open_frozen_selector(multi_app, DummySelector, b"frozen-png-2", (-1920, 0, 3840, 1080), "纯 OCR 识别", on_sel, on_cancel)
     assert seen_kwargs[-1]["frozen_png"] == b"frozen-png-2"
-    assert calls == ["dwm", "show", "raise_", "activateWindow", "repaint"]
+    assert calls == ["show", "raise_", "activateWindow", "repaint"]
 
     # 6. open_translate_overlay：全屏透明浮窗与框选器同一显示方式；模式、虚拟桌面几何与回调按契约 D 透传并同步 repaint
     class DummyOverlay(DummySelector):
@@ -944,7 +932,7 @@ def test_ui_bridge_configure_qt_platform_env_and_open_frozen_selector(monkeypatc
         calls.clear()
         ov = open_translate_overlay(app_, DummyOverlay, b"png", (10, 20, 30, 40), mode="ocr",
                                     virtual_rect=(0, 0, 1920, 1080), **callbacks)
-        assert isinstance(ov, DummyOverlay) and calls == ["dwm", expected, "raise_", "activateWindow", "repaint"]
+        assert isinstance(ov, DummyOverlay) and calls == [expected, "raise_", "activateWindow", "repaint"]
         assert seen_kwargs[-1] == {"png": b"png", "rect": (10, 20, 30, 40), "mode": "ocr",
                                    "virtual_geometry": (0, 0, 1920, 1080), **callbacks}
 
@@ -959,14 +947,13 @@ def test_ui_bridge_configure_qt_platform_env_and_open_frozen_selector(monkeypatc
     for app_, expected in ((single_app, "showFullScreen"), (multi_app, "show")):
         calls.clear()
         ann = open_annotator(app_, DummyOverlay, b"png", (15, 25, 35, 45), virtual_rect=(0, 0, 1920, 1080), **ann_cbs)
-        assert isinstance(ann, DummyOverlay) and calls == ["dwm", expected, "raise_", "activateWindow", "repaint"]
+        assert isinstance(ann, DummyOverlay) and calls == [expected, "raise_", "activateWindow", "repaint"]
         assert seen_kwargs[-1] == {
             "png": b"png",
             "rect": (15, 25, 35, 45),
             "virtual_geometry": (0, 0, 1920, 1080),
             **ann_cbs,
         }
-    assert dwm_handles == [0x51E1] * 6  # 框选器 / 原位浮窗 / 标注浮窗 × 单屏 / 多屏，均交本窗原生句柄
     for missing_key in ("initial_style", "on_style_changed"):
         incomplete = {k: v for k, v in ann_cbs.items() if k != missing_key}
         with pytest.raises(TypeError):

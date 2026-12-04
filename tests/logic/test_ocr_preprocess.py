@@ -21,6 +21,7 @@ from _contracts import (
 from _ocr_preprocess import (
     OCR_BORDER_PX,
     OCR_PREVIEW_MAX_EDGE,
+    OCR_UPSCALE_MAX_PIXELS,
     QualityWord,
     apply_ocr_preprocess,
     build_ocr_input_image,
@@ -38,7 +39,7 @@ def _png_bytes(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
-def test_ocr_preprocess_module_has_zero_dependency_on_ocr_or_pytesseract():
+def test_ocr_preprocess_module_has_zero_dependency_on_ocr():
     tree = ast.parse(Path(_ocr_preprocess.__file__).read_text(encoding="utf-8"))
     imported: set[str] = set()
     for node in ast.walk(tree):
@@ -48,7 +49,6 @@ def test_ocr_preprocess_module_has_zero_dependency_on_ocr_or_pytesseract():
             imported.add(node.module.split(".")[0])
     assert "_ocr" not in imported
     assert "_ocr_layout" not in imported
-    assert "pytesseract" not in imported
 
 
 def test_prepare_ocr_base_rejects_empty_corrupt_and_oversized_images(monkeypatch):
@@ -76,6 +76,36 @@ def test_prepare_ocr_base_rejects_empty_corrupt_and_oversized_images(monkeypatch
     with pytest.raises(LogicError) as bomb_err:
         prepare_ocr_base(valid_png)
     assert bomb_err.value.code == ErrorCode.invalid_request
+
+
+def test_prepare_ocr_base_composites_transparency_then_grays_upscales_and_pads():
+    # 浅色前景字 + 透明底 → 合成深底 #111827；深色前景字 + 透明底 → 合成白底；再转灰度、放大 2×、四周留白
+    for fg, canvas in (((248, 250, 252, 255), (17, 24, 39)), ((15, 23, 42, 255), (255, 255, 255))):
+        src = Image.new("RGBA", (60, 30), (0, 0, 0, 0))
+        ImageDraw.Draw(src).rectangle([10, 8, 50, 22], fill=fg)
+        base = prepare_ocr_base(_png_bytes(src))
+        ocr_img, _otsu = build_ocr_input_image(base, None)
+        orig = base.orig_rgb
+        canvas_l = Image.new("RGB", (1, 1), canvas).convert("L").getpixel((0, 0))
+        assert orig.mode == "RGB" and orig.size == (60, 30) and orig.getpixel((2, 2)) == canvas
+        assert base.scale == 2 and ocr_img.mode == "L"
+        assert ocr_img.size == (120 + 2 * OCR_BORDER_PX, 60 + 2 * OCR_BORDER_PX)
+        assert ocr_img.getpixel((0, 0)) == canvas_l  # 留白与合成底色一致
+        assert ocr_img.getpixel((OCR_BORDER_PX + 4, OCR_BORDER_PX + 4)) == canvas_l
+        # 原图 (30, 15) 的前景像素在 OCR 图里位于 (留白 + 2×30, 留白 + 2×15)
+        fg_l = Image.new("RGB", (1, 1), fg[:3]).convert("L").getpixel((0, 0))
+        assert ocr_img.getpixel((OCR_BORDER_PX + 60, OCR_BORDER_PX + 30)) == fg_l
+
+
+def test_selection_too_large_for_the_ocr_budget_is_not_upscaled():
+    assert OCR_UPSCALE_MAX_PIXELS == 1920 * 1080 * 4
+
+    # 1920×1080 刚好在上限内保持 2×；3440×1440 超出上限降为 1×
+    for (w, h), expected_scale in (((1920, 1080), 2), ((3440, 1440), 1)):
+        base = prepare_ocr_base(_png_bytes(Image.new("RGB", (w, h), "white")))
+        ocr_img, _otsu = build_ocr_input_image(base, None)
+        assert base.scale == expected_scale
+        assert ocr_img.size == (w * expected_scale + 2 * OCR_BORDER_PX, h * expected_scale + 2 * OCR_BORDER_PX)
 
 
 def test_identity_and_ordered_preprocess_transforms_including_otsu_zero_variance():

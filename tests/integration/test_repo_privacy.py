@@ -27,7 +27,6 @@ ALLOWED_THIRD_PARTY_GITHUB_REPOS = frozenset(
         "handy-computer/transcribe.cpp",
         "kludex/python-multipart",
         "lincolnloop/python-qrcode",
-        "madmaze/pytesseract",
         "moses-palmer/pynput",
         "ollama/ollama",
         "pyav-org/pyav",

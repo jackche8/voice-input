@@ -15,6 +15,7 @@ import pytest
 from PIL import Image
 
 from _contracts import (
+    LogicError,
     OcrAttemptSummary,
     OcrPreprocessParams,
     OcrRunMeta,
@@ -253,12 +254,13 @@ def test_ocr_inplace_translated_and_raw_modes(app, tmp_path: Path):
 
 def test_ocr_inplace_real_layout_returns_truth_lines_and_blank_line_full_text(tmp_path: Path):
     """T14 真实链路：生成器样本 → 真实 extract_ocr_layout_with_meta 的 sandbox app → POST /api/v1/ocr-inplace（raw）。"""
-    pytesseract = pytest.importorskip("pytesseract")
+    clear_language_cache()
     try:
-        if "eng" not in pytesseract.get_languages(config=""):
-            pytest.skip("本机未安装 tesseract eng 语言包")
-    except Exception as exc:
-        pytest.skip(f"无法查询 tesseract 语言包: {exc}")
+        installed = set(list_tesseract_languages())
+    except LogicError as exc:
+        pytest.skip(f"Tesseract 不可用: {exc.message}")
+    if "eng" not in installed:
+        pytest.skip("本机未安装 tesseract eng 语言包")
     if fonts_missing():
         pytest.skip(fonts_missing())
     sample = all_samples()["light_paragraph"]

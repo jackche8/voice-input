@@ -222,7 +222,7 @@ def probe_capabilities(
     try:
         langs = set(ocr_languages())
         lang_error = None
-    except Exception as exc:  # pytesseract/tesseract 缺失时原因直接展示
+    except Exception as exc:  # tesseract 缺失或查询失败时原因直接展示
         langs, lang_error = set(), f"{type(exc).__name__}: {exc}"
     for code, label in default_ocr_languages():
         caps.append(

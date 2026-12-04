@@ -708,16 +708,18 @@ def test_inplace_layout_segments_start_at_head_slots_shrink_then_extend(qapp: QA
 def test_inplace_layout_font_size_and_baseline_from_line_ink_on_real_tesseract(qapp: QApplication) -> None:
     """原字号按行内墨迹换算、块内取中位数，基线由紧框上沿换算：无下行字母行、带括号代码行、中文行、
     单行无下行字母块，对 ocr_samples 生成的截图跑真实 Tesseract，字号与基线都在真值 ±1px 内。"""
-    pytesseract = pytest.importorskip("pytesseract")
     from PIL import ImageFont
 
+    from _contracts import LogicError
+    from _ocr import clear_language_cache, list_tesseract_languages
     from _ocr_layout import extract_ocr_layout
     from tests.logic.ocr_samples import CJK, CJK_SC, MONO, SANS, all_samples, fonts_missing
 
+    clear_language_cache()
     try:
-        langs = set(pytesseract.get_languages(config=""))
-    except Exception as exc:
-        pytest.skip(f"无法查询 tesseract 语言包: {exc}")
+        langs = set(list_tesseract_languages())
+    except LogicError as exc:
+        pytest.skip(f"Tesseract 不可用: {exc.message}")
     missing = [lang for lang in ("eng", "chi_sim") if lang not in langs]
     if missing:
         pytest.skip(f"本机未安装 tesseract 语言包: {missing}")

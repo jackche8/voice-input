@@ -33,7 +33,6 @@ Under both the `AGPL-3.0-only` open-source distribution and the Commercial Licen
 | **python-multipart** | Apache-2.0 | <https://github.com/Kludex/python-multipart> |
 | **cryptography** | Apache-2.0 OR BSD-3-Clause | <https://cryptography.io/> |
 | **Pillow** | MIT-CMU | <https://python-pillow.org/> |
-| **pytesseract** | Apache-2.0 | <https://github.com/madmaze/pytesseract> |
 | **NumPy** | BSD-3-Clause | <https://numpy.org/> |
 | **sounddevice** & bundled **PortAudio** | MIT | <https://python-sounddevice.readthedocs.io/> / <https://www.portaudio.com/> |
 | **mss** | MIT | <https://github.com/BoboTiG/python-mss> |

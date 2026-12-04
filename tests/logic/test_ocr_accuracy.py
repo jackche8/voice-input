@@ -1,6 +1,6 @@
 """T12 真实 tesseract 识别精度：生成器样本逐行对照真值（行框、文字、分块、软/硬换行、代码缩进），全屏不超时。
 
-缺 tesseract、默认语言包或样本字体时按 tests/logic/test_ocr.py 的惯例 skip（本机须实跑）。
+缺 tesseract、默认语言包或样本字体时按 tests/logic/test_ocr_layout.py 的惯例 skip（本机须实跑）。
 """
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import re
 
 import pytest
 
-from _ocr import DEFAULT_OCR_LANG, clear_language_cache
+from _contracts import LogicError
+from _ocr import DEFAULT_OCR_LANG, clear_language_cache, list_tesseract_languages
 from _ocr_layout import extract_ocr_layout
 from tests.logic.ocr_samples import (
     ACCURACY_SAMPLES,
@@ -36,12 +37,11 @@ def _half_hanzi_match(found: str, truth: str) -> bool:
 
 @pytest.fixture(scope="module", autouse=True)
 def _real_tesseract():
-    pytesseract = pytest.importorskip("pytesseract")
     clear_language_cache()
     try:
-        langs = set(pytesseract.get_languages(config=""))
-    except Exception as exc:
-        pytest.skip(f"无法查询 tesseract 语言包: {exc}")
+        langs = set(list_tesseract_languages())
+    except LogicError as exc:
+        pytest.skip(f"Tesseract 不可用: {exc.message}")
     missing = [lang for lang in DEFAULT_OCR_LANG.split("+") if lang not in langs]
     if missing:
         pytest.skip(f"本机未安装 tesseract 语言包: {missing}")

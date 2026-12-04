@@ -21,10 +21,8 @@ from _platform._win32_api import (
     CF_DIB,
     CF_HDROP,
     CF_UNICODETEXT,
-    DWMWA_TRANSITIONS_FORCEDISABLED,
     CtypesWin32Api,
     _configure_win32_signatures,
-    disable_dwm_transitions,
     read_win32_modifier_mask,
     set_windows_app_user_model_id,
 )
@@ -1669,35 +1667,6 @@ def test_set_windows_app_user_model_id_ctypes_signature_and_guards(monkeypatch):
 
     rc["value"] = -2147467259  # E_FAIL
     assert set_windows_app_user_model_id("io.github.jackche8.ollama-voice-input", shell32=shell32) is False
-
-
-def test_disable_dwm_transitions_ctypes_signature_and_guards(monkeypatch):
-    from _platform import _win32_api as win32_mod
-
-    # 非 Windows 且未注入 dwmapi：无操作，且绝不取原生句柄（取 HWND 会提前创建原生窗口）
-    monkeypatch.setattr(win32_mod.os, "name", "posix")
-    asked: list[int] = []
-    assert disable_dwm_transitions(lambda: asked.append(1) or 0x51E1) is False
-    assert asked == []
-
-    seen: list[tuple[int, int, int, int]] = []
-    rc = {"value": 0}
-
-    def fake_set_attribute(hwnd, attribute, value_ref, size):
-        seen.append((hwnd, attribute, value_ref._obj.value, size))
-        return rc["value"]
-
-    dwmapi = _FakeWinDll({"DwmSetWindowAttribute": fake_set_attribute})
-    assert disable_dwm_transitions(lambda: 0x51E1, dwmapi=dwmapi) is True
-    fn = dwmapi.DwmSetWindowAttribute
-    assert fn.argtypes == [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-    assert fn.restype is ctypes.c_long
-    assert DWMWA_TRANSITIONS_FORCEDISABLED == 3  # Win32 DWMWINDOWATTRIBUTE 固定值
-    assert seen == [(0x51E1, 3, 1, ctypes.sizeof(wintypes.BOOL))]
-
-    rc["value"] = -2147467259  # E_FAIL：显式失败，不静默
-    with pytest.raises(OSError, match=r"hwnd=0x51e1.*HRESULT=0x80004005"):
-        disable_dwm_transitions(lambda: 0x51E1, dwmapi=dwmapi)
 
 
 # ---------------------------------------------------------------------------

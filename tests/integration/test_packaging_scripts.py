@@ -236,7 +236,6 @@ def test_macos_and_windows_packaging_scripts_and_inno_setup():
         "Remove-Item Env:TESSDATA_PREFIX",
         "--list-langs",
         r"docs\site\assets\workbench-light.png",
-        "_ocr.image_to_text",
         "_ocr_layout.extract_ocr_layout",
         '"/DMyAppVersion=$Version"',
         r"packaging\windows\installer.iss",
@@ -250,10 +249,8 @@ def test_macos_and_windows_packaging_scripts_and_inno_setup():
     assert "*tesseract*.dll" in ps1_src[staged_idx:] and "*lept*.dll" in ps1_src[staged_idx:]
     filter_idx = ps1_src.index("$FilteredPath")
     assert r"chocolatey\\bin" in ps1_src[filter_idx : filter_idx + 400]
-    # 含空格双路径冒烟（image_to_text + extract_ocr_layout）必须在编 Inno Setup 安装包之前完成
-    assert ps1_src.index("_ocr.image_to_text") < ps1_src.index("_ocr_layout.extract_ocr_layout") < ps1_src.index(
-        r"packaging\windows\installer.iss"
-    )
+    # 含空格路径冒烟（extract_ocr_layout）必须在编 Inno Setup 安装包之前完成
+    assert ps1_src.index("_ocr_layout.extract_ocr_layout") < ps1_src.index(r"packaging\windows\installer.iss")
 
 
 def test_release_workflow_yaml_enforces_security_runners_checksums_and_tag_only_publish():

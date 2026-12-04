@@ -1,4 +1,4 @@
-"""Windows Win32 `user32`/`kernel32`/`shell32`/`dwmapi` 底层系统接口与 64 位安全 `ctypes` 签名绑定。
+"""Windows Win32 `user32`/`kernel32`/`shell32` 底层系统接口与 64 位安全 `ctypes` 签名绑定。
 
 所有 64 位句柄/指针返回类型（`HWND`/`HANDLE`/`HGLOBAL`/`c_void_p`/`c_size_t`）均在
 `_configure_win32_signatures()` 中显式声明，避免 64 位 Windows 上默认 `c_int` 截断高 32 位地址导致访问违规崩溃。
@@ -9,7 +9,7 @@ import ctypes
 import os
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -414,33 +414,6 @@ def set_windows_app_user_model_id(app_id: str, *, shell32=None) -> bool:
     fn.restype = ctypes.c_long
     hr = int(fn(app_id.strip()))
     return hr == 0
-
-
-DWMWA_TRANSITIONS_FORCEDISABLED = 3  # DWMWINDOWATTRIBUTE：强制关闭该窗口的打开/关闭过渡动画（值类型 BOOL）
-
-
-def disable_dwm_transitions(native_handle: Callable[[], int], *, dwmapi=None) -> bool:
-    """首次显示前关闭窗口的 DWM 打开/关闭过渡动画（全屏截屏窗出现与关闭时不再闪出窗口边框）。
-
-    `native_handle` 只在 Windows 上调用（取 HWND 会提前创建原生窗口）；非 Windows 且未注入 `dwmapi` 时
-    无操作返回 False。`DwmSetWindowAttribute` 返回非 S_OK 时抛 OSError（含 hwnd 与 HRESULT）。
-    """
-    if dwmapi is None:
-        if os.name != "nt":
-            return False
-        dwmapi = ctypes.windll.dwmapi
-    fn = dwmapi.DwmSetWindowAttribute
-    fn.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-    fn.restype = ctypes.c_long
-    hwnd = int(native_handle())
-    disabled = wintypes.BOOL(True)
-    hr = int(fn(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ctypes.byref(disabled), ctypes.sizeof(disabled)))
-    if hr != 0:
-        raise OSError(
-            f"DwmSetWindowAttribute(hwnd=0x{hwnd:x}, DWMWA_TRANSITIONS_FORCEDISABLED) 失败："
-            f"HRESULT=0x{hr & 0xFFFFFFFF:08X}，期望 S_OK(0)"
-        )
-    return True
 
 
 def read_win32_modifier_mask(*, user32=None) -> int | None:

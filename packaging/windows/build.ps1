@@ -159,7 +159,7 @@ try {
         }
     }
 
-    # Verify Python _ocr.image_to_text & _ocr_layout.extract_ocr_layout with no external TESSDATA_PREFIX
+    # Verify Python _ocr_layout.extract_ocr_layout with no external TESSDATA_PREFIX
     Remove-Item Env:TESSDATA_PREFIX -ErrorAction SilentlyContinue
     $PySmoke = @'
 import os, re, sys
@@ -181,17 +181,12 @@ for code in ("chi_sim", "chi_tra", "eng"):
     assert code in langs, langs
 
 png_bytes = sample_png.read_bytes()
-text = _ocr.image_to_text(png_bytes)
-assert re.search(r"[\u4e00-\u9fff]", text), f"missing CJK in image_to_text output: {text[:120]!r}"
-assert re.search(r"[A-Za-z]{2,}", text), f"missing English in image_to_text output: {text[:120]!r}"
-assert "TESSDATA_PREFIX" not in os.environ, "TESSDATA_PREFIX leaked after image_to_text"
-
 _w, _h, layout_text, blocks = _ocr_layout.extract_ocr_layout(png_bytes)
 assert len(blocks) > 0, "extract_ocr_layout returned empty blocks"
 assert re.search(r"[\u4e00-\u9fff]", layout_text), f"missing CJK in layout output: {layout_text[:120]!r}"
 assert re.search(r"[A-Za-z]{2,}", layout_text), f"missing English in layout output: {layout_text[:120]!r}"
 assert "TESSDATA_PREFIX" not in os.environ, "TESSDATA_PREFIX leaked after extract_ocr_layout"
-print(f"Windows bundled OCR smoke OK: langs={langs}, text_chars={len(text)}, blocks={len(blocks)}")
+print(f"Windows bundled OCR smoke OK: langs={langs}, blocks={len(blocks)}")
 '@
     & python -c $PySmoke $SmokeInternal $SamplePng
     if ($LASTEXITCODE -ne 0) {

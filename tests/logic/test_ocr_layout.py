@@ -2,15 +2,11 @@
 from __future__ import annotations
 
 import io
-import os
-import sys
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-import _ocr
 import _ocr_layout
 from _contracts import (
     ErrorCode,
@@ -21,13 +17,14 @@ from _contracts import (
     OcrPreprocessPreset,
     OcrRunMode,
 )
-from _ocr import OCR_BORDER_PX, OCR_TIMEOUT_S, clear_language_cache, list_tesseract_languages
+from _ocr import OCR_TIMEOUT_S, clear_language_cache, list_tesseract_languages
 from _ocr_layout import (
     extract_ocr_layout,
     extract_ocr_layout_with_meta,
     extract_ocr_text_with_meta,
     sample_ring_colors,
 )
+from _ocr_preprocess import OCR_BORDER_PX
 from tests.logic.ocr_samples import bbox_close, dark_low_contrast_sample, fonts_missing, text_similar
 
 
@@ -160,77 +157,10 @@ def test_extract_ocr_layout_error_paths():
             img_bytes,
             lang="eng",
             languages_fn=lambda: ["eng"],
-            runner_data=lambda img, lang: {"level": [5], "text": ["   "], "conf": [-1]},
+            runner_data=lambda img, lang, timeout: {"level": [5], "text": ["   "], "conf": [-1]},
         )
     assert blank_err.value.code == ErrorCode.ocr_failed
-
-    def timeout_runner(img, lang, timeout=15):
-        raise RuntimeError("Tesseract process timeout")
-
-    with pytest.raises(LogicError) as to_err:
-        extract_ocr_layout(
-            img_bytes,
-            lang="eng",
-            languages_fn=lambda: ["eng"],
-            runner_data=timeout_runner,
-        )
-    assert to_err.value.code == ErrorCode.timeout
-
-
-def test_extract_ocr_layout_uses_bundled_tesseract_via_tessdata_prefix_and_restores(tmp_path, monkeypatch):
-    bundled_root = tmp_path / "Ollama Voice Input" / "_internal"
-    bundled_bin = bundled_root / "tesseract" / "tesseract.exe"
-    bundled_td = bundled_root / "tesseract" / "tessdata"
-    bundled_td.mkdir(parents=True)
-    bundled_bin.write_bytes(b"")
-
-    pad, scale = OCR_BORDER_PX, 2
-    fake_pt_inner = SimpleNamespace(tesseract_cmd="tesseract")
-    observed: list[dict] = []
-
-    def fake_image_to_data(img, *, lang, output_type, timeout=0, **kw):
-        observed.append({
-            "cmd": fake_pt_inner.tesseract_cmd,
-            "tessdata_prefix": os.environ.get("TESSDATA_PREFIX"),
-            "extra_kw": dict(kw),
-        })
-        return {
-            "level": [5],
-            "page_num": [1],
-            "block_num": [1],
-            "par_num": [1],
-            "line_num": [1],
-            "left": [pad + scale * 4],
-            "top": [pad + scale * 4],
-            "width": [scale * 20],
-            "height": [scale * 10],
-            "conf": [95],
-            "text": ["Hello"],
-        }
-
-    fake_pt = SimpleNamespace(
-        pytesseract=fake_pt_inner,
-        Output=SimpleNamespace(DICT="dict"),
-        image_to_data=fake_image_to_data,
-    )
-    monkeypatch.setitem(sys.modules, "pytesseract", fake_pt)
-    monkeypatch.setattr(_ocr, "PROGRAM_ROOT", bundled_root)
-    monkeypatch.setattr(_ocr, "detect_os", lambda: "windows")
-    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
-
-    _w, _h, text, blocks = extract_ocr_layout(
-        _png_bytes(Image.new("RGB", (80, 40), "white")),
-        lang="eng",
-        languages_fn=lambda: ["eng"],
-    )
-    assert text == "Hello" and len(blocks) == 1
-    assert observed == [{
-        "cmd": str(bundled_bin),
-        "tessdata_prefix": str(bundled_td),
-        "extra_kw": {},
-    }]
-    assert fake_pt_inner.tesseract_cmd == "tesseract"
-    assert "TESSDATA_PREFIX" not in os.environ
+    assert blank_err.value.message == "没有识别到文字"
 
 
 def _word_data(word: str, conf: float, *, x: int = 12, y: int = 12, w: int = 60, h: int = 16) -> dict:
@@ -436,10 +366,10 @@ def test_sequential_engine_rejects_over_limit_presets_and_propagates_hard_errors
     assert corrupt.value.code == ErrorCode.invalid_request and called["n"] == 0
 
     presets_2 = four_enabled[:2]
+    # 执行器自己映射好的 LogicError 原样透传；其余意外异常一律 ocr_failed
     for exc, expected_code in (
-        (RuntimeError("Tesseract process timeout"), ErrorCode.timeout),
-        (RuntimeError("Failed loading language 'jpn'"), ErrorCode.ocr_language_missing),
-        (FileNotFoundError("tesseract"), ErrorCode.ocr_failed),
+        (LogicError(ErrorCode.timeout, "OCR 识别超时（超过 30 秒）"), ErrorCode.timeout),
+        (RuntimeError("boom"), ErrorCode.ocr_failed),
     ):
         attempts = {"n": 0}
 

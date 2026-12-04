@@ -8,8 +8,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 
-from _platform._win32_api import disable_dwm_transitions
-
 RectTuple = tuple[int, int, int, int]
 AnnotateStyle = tuple[str, str]
 
@@ -115,11 +113,7 @@ def open_annotator(
 
 
 def _show_over_desktop(app, widget):
-    """单屏 showFullScreen（不被顶栏/Dock 压扁），多屏按虚拟桌面几何 show；置顶、激活并立即绘出首帧。
-
-    首次显示前关闭 Windows DWM 过渡动画（出现/关闭不闪边框）；其它平台无操作、不提前创建原生窗口。
-    """
-    disable_dwm_transitions(widget.winId)
+    """单屏 showFullScreen（不被顶栏/Dock 压扁），多屏按虚拟桌面几何 show；置顶、激活并立即绘出首帧。"""
     if len(app.screens()) <= 1:
         widget.showFullScreen()
     else:

@@ -29,10 +29,9 @@ from _contracts import (
 from _ocr import (
     DEFAULT_OCR_LANG,
     OCR_TIMEOUT_S,
-    default_data_runner,
     ensure_ocr_languages,
-    invoke_ocr_runner,
     raise_ocr_error,
+    tesseract_image_to_data,
 )
 from _ocr_preprocess import (
     OCR_BORDER_PX,
@@ -310,7 +309,7 @@ def _run_attempt(
 ) -> _AttemptOutcome:
     ocr_img, _otsu = build_ocr_input_image(base, params, border_px=OCR_BORDER_PX)
     try:
-        raw_data = invoke_ocr_runner(runner, ocr_img, lang=lang, timeout_s=OCR_TIMEOUT_S)
+        raw_data = runner(ocr_img, lang=lang, timeout=OCR_TIMEOUT_S)
     except Exception as exc:
         raise_ocr_error(exc)
 
@@ -371,7 +370,7 @@ def extract_ocr_layout_with_meta(
             f"最多同时启用 {OCR_PREPROCESS_MAX_ENABLED} 个预处理预设，收到 {len(enabled_presets)} 个",
         )
 
-    runner = runner_data if runner_data is not None else default_data_runner()
+    runner = tesseract_image_to_data if runner_data is None else runner_data
     ensure_ocr_languages(lang, languages_fn)
 
     started_at = clock()
