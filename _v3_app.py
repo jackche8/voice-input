@@ -43,7 +43,6 @@ from _v3.limits import (
 from _v3.recognize_routes import build_recognize_router
 from _v3.logs_routes import build_logs_router
 from _v3.pages import install_pages
-from _v3.production import compose_production_runtime
 from _v3.runtime import Runtime, build_sandbox_runtime
 from _v3.setup_routes import build_setup_router
 from _v3.sessions import RecognizeSessionHub
@@ -314,7 +313,6 @@ __all__ = [
     "AccessGuardMiddleware",
     "Runtime",
     "build_sandbox_runtime",
-    "compose_production_runtime",
     "create_app",
     "export_openapi_document",
 ]

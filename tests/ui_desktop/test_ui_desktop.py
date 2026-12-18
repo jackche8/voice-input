@@ -86,10 +86,10 @@ def _make_png(
 # ---------------------------------------------------------------------------
 def test_theme_tokens_and_ui_layer_purity() -> None:
     assert theme.CROSSHAIR_HEX == "#ff2d2d"
-    assert theme.STABLE_TEXT_HEX == "#f8fafc"
-    assert theme.TAIL_TEXT_HEX == "#94a3b8"
-    assert theme.CAPTION_STABLE_TEXT_HEX == "#f8fafc"
-    assert theme.CAPTION_TAIL_TEXT_HEX == "#94a3b8"
+    assert theme.STABLE_TEXT_HEX == "#fafafa"
+    assert theme.TAIL_TEXT_HEX == "#a1a1aa"
+    assert theme.CAPTION_STABLE_TEXT_HEX == "#fafafa"
+    assert theme.CAPTION_TAIL_TEXT_HEX == "#a1a1aa"
     assert not hasattr(theme, "ANNOTATE_STROKE_PX")
     assert not hasattr(theme, "ANNOTATE_TEXT_PX")
     assert not hasattr(theme, "ANNOTATE_MOSAIC_BLOCK_PX")
@@ -98,7 +98,7 @@ def test_theme_tokens_and_ui_layer_purity() -> None:
     assert not hasattr(theme, "OVERLAY_OPEN_FADE_MS")
     assert not hasattr(InplaceTranslateOverlay, "_ensure_opaque_base")
     assert not hasattr(AnnotateOverlay, "_paint_dim_outside")
-    assert theme.OK_BRIGHT_HEX == "#56d364"
+    assert theme.OK_BRIGHT_HEX == "#86efac"
     assert theme.ANNOTATE_ICON_BTN_PX == 28
     assert theme.ANNOTATE_PRIMARY_BTN_W_PX == 32
     assert theme.ANNOTATE_ICON_GLYPH_PX == 16
@@ -114,9 +114,9 @@ def test_theme_tokens_and_ui_layer_purity() -> None:
     assert [c.hex for c in theme.ANNOTATE_COLORS] == [
         "#ff2d2d",
         "#f59e0b",
-        "#3fb950",
+        "#4ade80",
         "#2f81f7",
-        "#f8fafc",
+        "#fafafa",
         "#111827",
     ]
     assert [(s.key, s.stroke_px, s.text_px, s.block_px) for s in theme.ANNOTATE_SIZES] == [
@@ -1033,9 +1033,14 @@ def test_voice_bar_warning_notice_line_while_recording(qapp: QApplication) -> No
         assert (hud.mode, hud.capsule_text, hud.visible_caption_lines(), hud.geometry()) == snapshot
         img = _bar_image(hud)
         warn = _pixels_of(img, theme.STATE_WARN_HEX)
-        caption = _pixels_of(img, theme.STABLE_TEXT_HEX)
-        assert warn
-        assert max(y for _, y in warn) < min(y for _, y in caption)
+        stable = _pixels_of(img, theme.STABLE_TEXT_HEX)
+        assert warn and stable
+        # 提示行文字与字幕同色。按纵向空隙把上沿提示和底栏字幕分开，警告圆点必须整段在字幕之上。
+        rows = sorted({y for _, y in stable})
+        gap_at = max(range(len(rows) - 1), key=lambda i: rows[i + 1] - rows[i])
+        caption_top = rows[gap_at + 1]
+        assert rows[gap_at + 1] - rows[gap_at] >= 4
+        assert max(y for _, y in warn) < caption_top
 
         advance(1700)
         hud.show_toast("第二条警告", kind="warn")
@@ -2539,7 +2544,7 @@ def test_annotate_real_chain_capture_flow_bridge_overlay_memory_and_enter_copy(
         assert _pixels_of(exported.copy(QRect(110, 70, 180, 160)), "#ff2d2d") == []
 
         # 3. 同一 CaptureFlow 第二次打开真实 AnnotateOverlay：自动延续 ("#2f81f7", "thick")，
-        #    切绿 #3fb950 + 细 thin 后按 Esc 取消关闭仍保留新记忆 ("#3fb950", "thin")
+        #    切绿 #4ade80 + 细 thin 后按 Esc 取消关闭仍保留新记忆 ("#4ade80", "thin")
         ov2 = _trigger_and_open(flow)
         assert ov2 is not ov1
         assert ov2.isVisible() is True
@@ -2554,19 +2559,19 @@ def test_annotate_real_chain_capture_flow_bridge_overlay_memory_and_enter_copy(
         assert ov2.style_bar.size_button("thick").property("active") == "true"
         assert ov2.style_bar.px_text() == "6px"
 
-        QTest.mouseClick(ov2.style_bar.swatch_button("#3fb950"), Qt.MouseButton.LeftButton)
+        QTest.mouseClick(ov2.style_bar.swatch_button("#4ade80"), Qt.MouseButton.LeftButton)
         QTest.mouseClick(ov2.style_bar.size_button("thin"), Qt.MouseButton.LeftButton)
         qapp.processEvents()
-        assert ov2.current_style == ("#3fb950", "thin")
+        assert ov2.current_style == ("#4ade80", "thin")
         assert ov2.style_bar.px_text() == "2px"
-        assert flow.annotate_style == ("#3fb950", "thin")
+        assert flow.annotate_style == ("#4ade80", "thin")
 
         QTest.keyClick(ov2, Qt.Key.Key_Escape)
         qapp.processEvents()
         assert ov2.isVisible() is False
         assert flow.overlay_active() is False
         assert len(copied_pngs) == 1
-        assert flow.annotate_style == ("#3fb950", "thin")
+        assert flow.annotate_style == ("#4ade80", "thin")
 
         # 4. 新建独立 CaptureFlow 实例打开真实 AnnotateOverlay：复位默认 ("#ff2d2d", "medium")（零跨实例污染）
         fresh_flow = _make_flow()
@@ -2577,7 +2582,7 @@ def test_annotate_real_chain_capture_flow_bridge_overlay_memory_and_enter_copy(
         assert ov3.style_bar.isVisible() is False
         assert ov3.current_style == ("#ff2d2d", "medium")
         assert fresh_flow.annotate_style is None
-        assert flow.annotate_style == ("#3fb950", "thin")
+        assert flow.annotate_style == ("#4ade80", "thin")
 
         status.drain()
         assert posted_status == []

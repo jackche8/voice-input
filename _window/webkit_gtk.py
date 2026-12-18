@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 from _window import BackendMissing
 from _window.commands import pump_commands
 from _window.external_links import open_external_url, should_open_externally
+from _window.geometry import WindowGeometry, load_geometry, save_geometry
 from _window.tls_policy import TRUSTED_HOST
 
 try:
@@ -20,7 +21,7 @@ try:
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("WebKit2", "4.1")
-    from gi.repository import Gio, GLib, Gtk, WebKit2
+    from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 except (ImportError, ValueError) as exc:  # 没装 gi 或没有 WebKit2GTK 4.1
     raise BackendMissing(f"需要 gi 的 WebKit2GTK 4.1（gir1.2-webkit2-4.1）：{type(exc).__name__}: {exc}") from exc
 
@@ -73,6 +74,9 @@ def wire_external_link_handlers(view, app_origin: str, webkit_mod=None, *, opene
 
 
 def run(args: argparse.Namespace) -> int:
+    geometry_file = getattr(args, "geometry_file", None)
+    initial_geom = load_geometry(geometry_file)
+
     context = WebKit2.WebContext.get_default()
     context.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)  # 本地 127.0.0.1 主窗口禁磁盘启发式缓存，避免升级后读旧 CSS/JS
     context.clear_cache()
@@ -80,9 +84,64 @@ def run(args: argparse.Namespace) -> int:
     view = WebKit2.WebView.new_with_context(context)
     wire_external_link_handlers(view, args.url, WebKit2)
     window = Gtk.Window(title=args.title)
-    window.set_default_size(1180, 820)
+    window.set_default_size(initial_geom.width, initial_geom.height)
+    if initial_geom.x is not None and initial_geom.y is not None:
+        window.move(initial_geom.x, initial_geom.y)
     window.add(view)
-    window.connect("destroy", lambda *_: Gtk.main_quit())
+
+    state = {
+        "width": initial_geom.width,
+        "height": initial_geom.height,
+        "x": initial_geom.x,
+        "y": initial_geom.y,
+        "maximized": initial_geom.maximized,
+    }
+    save_timer: list[int | None] = [None]
+
+    def _flush_geometry() -> bool:
+        save_timer[0] = None
+        save_geometry(
+            geometry_file,
+            WindowGeometry(
+                width=state["width"],
+                height=state["height"],
+                x=state["x"],
+                y=state["y"],
+                maximized=state["maximized"],
+            ),
+        )
+        return False
+
+    def _schedule_save() -> None:
+        if not geometry_file:
+            return
+        if save_timer[0] is not None:
+            GLib.source_remove(save_timer[0])
+        save_timer[0] = GLib.timeout_add(300, _flush_geometry)
+
+    def _on_configure(_win, _event) -> bool:
+        if not state["maximized"]:
+            w, h = window.get_size()
+            x, y = window.get_position()
+            state["width"], state["height"], state["x"], state["y"] = int(w), int(h), int(x), int(y)
+            _schedule_save()
+        return False
+
+    def _on_window_state(_win, event) -> bool:
+        state["maximized"] = bool(event.new_window_state & Gdk.WindowState.MAXIMIZED)
+        _schedule_save()
+        return False
+
+    def _on_destroy(*_) -> None:
+        if save_timer[0] is not None:
+            GLib.source_remove(save_timer[0])
+            save_timer[0] = None
+        _flush_geometry()
+        Gtk.main_quit()
+
+    window.connect("configure-event", _on_configure)
+    window.connect("window-state-event", _on_window_state)
+    window.connect("destroy", _on_destroy)
 
     def tls_failed(_view, failing_uri, _certificate, errors):
         print(f"主界面证书校验失败：{failing_uri}（{errors}）", file=sys.stderr, flush=True)
@@ -105,6 +164,8 @@ def run(args: argparse.Namespace) -> int:
     )
     view.load_uri(args.url)
     window.show_all()
+    if initial_geom.maximized:
+        window.maximize()
     reader.start()
     Gtk.main()
     return 0

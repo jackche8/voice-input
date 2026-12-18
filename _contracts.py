@@ -6,7 +6,7 @@ OpenAPI 的 components.schemas 必须由这些模型生成，禁止手写第二�
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
 
@@ -201,6 +201,14 @@ class SessionErrorEvent(BaseModel):
     error: ErrorCode
     message: str
     details: dict[str, Any] | None = None
+
+
+class SessionCaptionSink(Protocol):
+    """接收流式识别的异步字幕与可见错误。位于契约层供 _asr_provider 与 _v3.sessions 单向共享。"""
+
+    def publish_partial(self, session_id: str, event: SessionPartialEvent) -> None: ...
+
+    def publish_provider_error(self, session_id: str, event: SessionErrorEvent) -> None: ...
 
 
 class SessionClosedEvent(BaseModel):
@@ -1598,6 +1606,7 @@ __all__ = [
     "SIDECAR_SESSIONS_PATH",
     "SIDECAR_TRANSCRIBE_PATH",
     "UPGRADE_STOP_REASON",
+    "SessionCaptionSink",
     "SessionClosedEvent",
     "SessionClosedReason",
     "SessionErrorEvent",

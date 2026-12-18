@@ -81,7 +81,7 @@ _CHUNK_SEPARATORS: tuple[re.Pattern[str], ...] = (
 
 _TRANSLATE_OPTIONS: dict[str, Any] = {
     "temperature": 0.0,
-    "num_ctx": 2048,
+    "num_ctx": 4096,
 }
 
 
@@ -335,6 +335,39 @@ def translate_text(
     )
 
 
+def _escape_raw_breaks_inside_json_strings(text: str) -> str:
+    """模型常在某一项译文中间直接换行，JSON 因此不合法。只把字符串内部的裸换行转义掉，数组结构保持不动。"""
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    for ch in text:
+        if not in_string:
+            out.append(ch)
+            if ch == '"':
+                in_string = True
+            continue
+        if escaped:
+            out.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            out.append(ch)
+            escaped = True
+            continue
+        if ch == '"':
+            out.append(ch)
+            in_string = False
+            continue
+        if ch == "\n":
+            out.append("\\n")
+            continue
+        if ch == "\r":
+            out.append("\\r")
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 def _parse_json_string_array(raw_output: str, expected_len: int) -> list[str]:
     cleaned = strip_think_and_wrapper(raw_output, _SOURCE_TAG)
     fence_match = _FENCE_RE.match(cleaned)
@@ -342,12 +375,22 @@ def _parse_json_string_array(raw_output: str, expected_len: int) -> list[str]:
         cleaned = fence_match.group(1).strip()
     try:
         parsed = json.loads(cleaned)
-    except ValueError as exc:
-        raise LogicError(
-            ErrorCode.translate_failed,
-            f"分块翻译响应不是合法 JSON 数组: {exc}",
-            details={"raw_output": cleaned[:300]},
-        ) from exc
+    except ValueError as first_exc:
+        repaired = _escape_raw_breaks_inside_json_strings(cleaned)
+        if repaired == cleaned:
+            raise LogicError(
+                ErrorCode.translate_failed,
+                f"分块翻译响应不是合法 JSON 数组: {first_exc}",
+                details={"raw_output": cleaned[:300]},
+            ) from first_exc
+        try:
+            parsed = json.loads(repaired)
+        except ValueError as exc:
+            raise LogicError(
+                ErrorCode.translate_failed,
+                f"分块翻译响应不是合法 JSON 数组: {exc}",
+                details={"raw_output": cleaned[:300]},
+            ) from exc
     if not isinstance(parsed, list):
         raise LogicError(
             ErrorCode.translate_failed,
@@ -390,7 +433,57 @@ def _array_schema(count: int) -> dict[str, Any]:
     return {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": count, "maxItems": count}
 
 
-def _translate_batch(
+def _collapse_multiline_item(text: str) -> str:
+    """将模型偶发在单个翻译项内输出的多余换行折叠为单行，避免破坏行段一一对应。"""
+    parts = [part.strip() for part in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if part.strip()]
+    if not parts:
+        return ""
+    merged = parts[0]
+    for nxt in parts[1:]:
+        if is_cjk_or_fullwidth(merged[-1]) or is_cjk_or_fullwidth(nxt[0]):
+            merged += nxt
+        else:
+            merged += " " + nxt
+    return merged
+
+
+def _translate_single_item(
+    ol: Any,
+    item: str,
+    *,
+    source_lang: str,
+    target_lang: str,
+    model: str,
+) -> str:
+    """单条纯文本直译：拆批到 1 项时绕开 JSON 数组封装，显著降低 4B 模型格式漂移失败率。"""
+    user = (
+        f"源语言: {_lang_prompt_name(source_lang)}\n"
+        f"目标语言: {_lang_prompt_name(target_lang)}\n\n"
+        f"<{_SOURCE_TAG}>\n{item}\n</{_SOURCE_TAG}>"
+    )
+    try:
+        reply = ol.chat_reply(
+            model=model,
+            messages=[{"role": "system", "content": _SYSTEM_SINGLE}, {"role": "user", "content": user}],
+            options=dict(_TRANSLATE_OPTIONS),
+        )
+    except LogicError as exc:
+        raise LogicError(ErrorCode.translate_failed, exc.message, exc.details) from exc
+    if reply.done_reason == "length":
+        raise LogicError(
+            ErrorCode.translate_failed,
+            "单条译文输出达到长度上限被截断，拒绝返回不完整译文",
+        )
+    cleaned = _collapse_multiline_item(strip_think_and_wrapper(reply.content, _SOURCE_TAG))
+    if item.strip() and not cleaned:
+        raise LogicError(
+            ErrorCode.translate_failed,
+            "单条译文为空，拒绝回退原文",
+        )
+    return cleaned
+
+
+def _translate_batch_once(
     ol: Any,
     items: list[str],
     *,
@@ -399,7 +492,8 @@ def _translate_batch(
     model: str,
     number: int,
     total: int,
-) -> list[str]:
+) -> tuple[list[str] | None, LogicError | None]:
+    """执行一次批量结构化翻译：硬错误（断连/超时/HTTP 错）直接抛出；结构/长度类错误返回 (None, err) 供上层拆批恢复。"""
     user = (
         f"源语言: {_lang_prompt_name(source_lang)}\n"
         f"目标语言: {_lang_prompt_name(target_lang)}\n"
@@ -416,26 +510,86 @@ def _translate_batch(
     except LogicError as exc:
         raise LogicError(ErrorCode.translate_failed, exc.message, exc.details) from exc
     if reply.done_reason == "length":
-        raise LogicError(
+        return None, LogicError(
             ErrorCode.translate_failed,
             f"第 {number}/{total} 批：本批输出被截断（{len(items)} 项，模型输出达到长度上限）",
             details={"batch": number, "items": len(items)},
         )
-    translated = _parse_json_string_array(reply.content, expected_len=len(items))
+    try:
+        translated = _parse_json_string_array(reply.content, expected_len=len(items))
+    except LogicError as exc:
+        return None, exc
+
+    normalized: list[str] = []
     for index, (source, text) in enumerate(zip(items, translated)):
-        if "\n" in text or "\r" in text:
-            raise LogicError(
-                ErrorCode.translate_failed,
-                f"第 {number}/{total} 批第 {index} 项译文含换行，与原文行段无法一一对应",
-                details={"batch": number, "index": index},
-            )
-        if source.strip() and not text:
-            raise LogicError(
+        collapsed = _collapse_multiline_item(text)
+        if source.strip() and not collapsed:
+            return None, LogicError(
                 ErrorCode.translate_failed,
                 f"第 {number}/{total} 批第 {index} 项译文为空，拒绝回退原文",
                 details={"batch": number, "index": index},
             )
-    return translated
+        normalized.append(collapsed)
+    return normalized, None
+
+
+def _translate_batch(
+    ol: Any,
+    items: list[str],
+    *,
+    source_lang: str,
+    target_lang: str,
+    model: str,
+    number: int,
+    total: int,
+) -> list[str]:
+    """弹性批量翻译：优先整批高速翻译；遇小模型格式/长度/截断偏离时自动二分拆批，拆至单条走纯文本直译。"""
+    if len(items) == 1:
+        result, _err = _translate_batch_once(
+            ol,
+            items,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            model=model,
+            number=number,
+            total=total,
+        )
+        if result is not None:
+            return result
+        return [_translate_single_item(ol, items[0], source_lang=source_lang, target_lang=target_lang, model=model)]
+
+    result, err = _translate_batch_once(
+        ol,
+        items,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        model=model,
+        number=number,
+        total=total,
+    )
+    if result is not None:
+        return result
+
+    mid = len(items) // 2
+    left = _translate_batch(
+        ol,
+        items[:mid],
+        source_lang=source_lang,
+        target_lang=target_lang,
+        model=model,
+        number=number,
+        total=total,
+    )
+    right = _translate_batch(
+        ol,
+        items[mid:],
+        source_lang=source_lang,
+        target_lang=target_lang,
+        model=model,
+        number=number,
+        total=total,
+    )
+    return left + right
 
 
 def translate_blocks(
@@ -448,7 +602,7 @@ def translate_blocks(
     model: str = DEFAULT_TRANSLATE_MODEL,
     base_url: str | None = None,
 ) -> list[OcrTextBlock]:
-    """批量翻译 OCR 文本块：跳过无自然语言项原位保留，有效硬行段按预算分批请求并按原缩进拼回。"""
+    """批量翻译 OCR 文本块：跳过无自然语言项原位保留，有效硬行段按预算分批请求（失败自动二分拆批恢复）并按原缩进拼回。"""
     try:
         _norm_pair, override = validate_direction_override(lang_pair, source_lang, target_lang)
     except ValueError as exc:

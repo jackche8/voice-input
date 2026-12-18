@@ -21,6 +21,7 @@ from _contracts import (
     ProductRecordingEvent,
     RecognizeSessionCreate,
     RecognizeSessionCreated,
+    SessionCaptionSink,
     SessionClosedEvent,
     SessionClosedReason,
     SessionErrorEvent,
@@ -35,13 +36,6 @@ from _session_finals import SessionFinalIndex
 SESSION_REPLAY_TERMINAL_MIN = 2
 SESSION_REPLAY_MAX = 3  # latest partial + terminal + closed
 
-
-class SessionCaptionSink(Protocol):
-    """接收流式识别的异步字幕与可见错误。不是第二套识别实现。"""
-
-    def publish_partial(self, session_id: str, event: SessionPartialEvent) -> None: ...
-
-    def publish_provider_error(self, session_id: str, event: SessionErrorEvent) -> None: ...
 
 
 class StreamingAsrProvider(Protocol):

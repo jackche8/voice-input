@@ -132,6 +132,24 @@ def is_cuda_visible_devices_empty(
     return not tokens
 
 
+def _which_on_path(name: str, path_value: str) -> str | None:
+    """只在调用方给出的 PATH 字符串里找命令，不读进程自己的 PATH。
+
+    Windows 的 shutil.which 只认 PATHEXT，没有扩展名的 nvidia-smi 会被漏掉。
+    因此先按本机路径分隔符逐目录找，Windows 再补上常见扩展名。
+    """
+    suffixes = (".exe", ".cmd", ".bat", ".com", "") if os.name == "nt" else ("",)
+    for directory in path_value.split(os.pathsep):
+        if not directory:
+            continue
+        base = Path(directory)
+        for suffix in suffixes:
+            candidate = base / f"{name}{suffix}"
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
 def find_nvidia_smi(
     *,
     which: Callable[[str], str | None] = shutil.which,
@@ -142,7 +160,7 @@ def find_nvidia_smi(
     resolved_os = os_name or detect_os()
     if which is shutil.which and environ is not None:
         env_path = _env_get(environ, "PATH", case_insensitive=(resolved_os == "windows"))
-        found = shutil.which("nvidia-smi", path=env_path) if env_path else None
+        found = _which_on_path("nvidia-smi", env_path) if env_path else None
     else:
         found = which("nvidia-smi")
     if found:

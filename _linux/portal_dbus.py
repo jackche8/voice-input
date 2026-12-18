@@ -22,11 +22,34 @@ OWN_APP_IDS = (DAEMON_APP_ID, LEGACY_APP_ID)
 PORTAL_APP_ENTRY = f"{DAEMON_APP_ID}.desktop"
 
 
+def _split_xdg_search_path(value: str) -> list[str]:
+    """按 XDG 的冒号拆目录。Windows 盘符里的冒号（C:\\、C:/）不是分隔符。"""
+    parts: list[str] = []
+    buf: list[str] = []
+    for index, ch in enumerate(value):
+        drive_colon = (
+            ch == ":"
+            and len(buf) == 1
+            and buf[0].isascii()
+            and buf[0].isalpha()
+            and index + 1 < len(value)
+            and value[index + 1] in "\\/"
+        )
+        if ch == ":" and not drive_colon:
+            parts.append("".join(buf))
+            buf = []
+            continue
+        buf.append(ch)
+    parts.append("".join(buf))
+    return [part for part in parts if part]
+
+
 def portal_app_entry_candidates(environ: Mapping[str, str]) -> list[Path]:
     """XDG 规范的应用条目查找顺序：$XDG_DATA_HOME（缺省 ~/.local/share）在前，再 $XDG_DATA_DIRS（缺省 /usr/local/share:/usr/share）。"""
     home = environ.get("XDG_DATA_HOME", "")
     data_home = Path(home) if home and Path(home).is_absolute() else Path(environ.get("HOME", str(Path.home()))) / ".local/share"
-    dirs = [Path(d) for d in (environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d and Path(d).is_absolute()]
+    raw_dirs = environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    dirs = [Path(d) for d in _split_xdg_search_path(raw_dirs) if Path(d).is_absolute()]
     return [base / "applications" / PORTAL_APP_ENTRY for base in (data_home, *dirs)]
 
 

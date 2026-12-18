@@ -174,7 +174,9 @@ class _FakeWinDll:
 # ---------------------------------------------------------------------------
 
 
-def test_detect_os_and_factory_protocol():
+def test_detect_os_and_factory_protocol(monkeypatch, tmp_path: Path):
+    # macOS 适配器按 HOME 决定临时目录。测试机不一定有这个变量，这里给一个绝对路径。
+    monkeypatch.setenv("HOME", str(tmp_path / "mac-home"))
     assert detect_os("linux") == "linux"
     assert detect_os("win32") == "windows"
     assert detect_os("cygwin") == "windows"
@@ -1025,13 +1027,12 @@ def test_platform_common_beep_and_png_dimensions(tmp_path: Path):
 
 
 def test_sound_device_source_single_source_in_platform_common():
-    """P2-6 回归：SoundDeviceSource 与 play_beep 单源位于 `_platform._common` 并被 `_linux.mic` 重导出。"""
-    import _linux.mic as linux_mic
+    """SoundDeviceSource、play_beep 与 _AUDIO_LOCK 单源位于 `_platform._common`（无 _linux.mic 兼容层）。"""
     from _platform._common import _AUDIO_LOCK, SoundDeviceSource, play_beep
 
-    assert linux_mic.SoundDeviceSource is SoundDeviceSource
-    assert linux_mic.play_beep is play_beep
-    assert linux_mic._PORTAUDIO_LOCK is _AUDIO_LOCK
+    assert callable(play_beep)
+    assert SoundDeviceSource is not None
+    assert _AUDIO_LOCK is not None
 
     received: list[bytes] = []
     lifecycle: list[str] = []
@@ -1368,7 +1369,7 @@ def test_portal_screenshot_sync_uses_thread_local_main_context(monkeypatch, tmp_
                     req_path,
                     "org.freedesktop.portal.Request",
                     "Response",
-                    types.SimpleNamespace(unpack=lambda: (0, {"uri": f"file://{shot_file}"})),
+                    types.SimpleNamespace(unpack=lambda: (0, {"uri": shot_file.as_uri()})),
                 )
                 return True
             return False
@@ -1580,6 +1581,7 @@ def test_write_clipboard_png_across_linux_windows_and_macos(tmp_path: Path, monk
     assert open_fail_err is not None and "剪贴板" in open_fail_err
 
     # 3. macOS：使用应用临时目录（绝不写 /tmp）+ osascript，并与 restore_clipboard 共用唯一实现
+    monkeypatch.setenv("HOME", str(tmp_path / "mac-home"))
     default_mac = MacOSPlatformAdapter()
     assert default_mac._temp_dir == default_app_paths(os.environ, os_name="macos").temp_dir
     assert not str(default_mac._temp_dir).startswith("/tmp")

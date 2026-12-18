@@ -27,7 +27,17 @@ def window_command(
     executable: str | None = None,
 ) -> list[str]:
     prefix = internal_subcommand(INTERNAL_WINDOW_FLAG, ("-m", "_window"), frozen=frozen, executable=executable)
-    return [*prefix, "--url", f"{origin}{route}", "--cert", str(paths.cert), "--title", APP_DISPLAY_NAME]
+    return [
+        *prefix,
+        "--url",
+        f"{origin}{route}",
+        "--cert",
+        str(paths.cert),
+        "--title",
+        APP_DISPLAY_NAME,
+        "--geometry-file",
+        str(paths.window_geometry),
+    ]
 
 
 def _last_line(log_path: Path) -> str:

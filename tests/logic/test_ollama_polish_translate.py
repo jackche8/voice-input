@@ -285,7 +285,7 @@ def test_translate_success_sends_think_false_and_source_text_boundary():
     assert out.direction_mode == TranslateDirectionMode.auto
     assert out.chunks == 1
     assert seen[0]["think"] is False
-    assert seen[0]["options"] == {"temperature": 0.0, "num_ctx": 2048}
+    assert seen[0]["options"] == {"temperature": 0.0, "num_ctx": 4096}
     user_msg = seen[0]["messages"][1]["content"]
     assert "源语言: 英文 (en)" in user_msg and "目标语言: 中文 (zh)" in user_msg
     assert "<source_text>\nhello\n</source_text>" in user_msg
@@ -532,19 +532,49 @@ def test_translate_blocks_split_into_token_budget_batches_in_order():
     assert done[0].translated_text.split("\n") == [f"译{i}" for i in range(60)]
 
 
+def test_translate_blocks_collapses_accidental_newlines_inside_item():
+    src_blocks = [_one_line_block((10, 12, 80, 20), "File"), _one_line_block((10, 40, 120, 20), "Open Folder")]
+    with OllamaClient(
+        transport=httpx.MockTransport(lambda _r: _chat_reply('["文件", "打开\n文件夹"]'))
+    ) as client:
+        done = translate_blocks(src_blocks, source_lang="en", target_lang="zh", client=client)
+    assert [b.translated_text for b in done] == ["文件", "打开文件夹"]
+
+
+def test_translate_blocks_auto_bisects_and_falls_back_to_single_text_on_format_drift():
+    calls: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        calls.append(body)
+        if "format" in body:
+            items = _batch_items(request)
+            # 模拟 4B 模型批量模式出错（2项返回1项；1项JSON格式坏掉）
+            if len(items) > 1:
+                return _chat_reply('["只有一项"]')
+            return _chat_reply("not json")
+        # 拆到单条后改走纯文本直译（无 format 字段）
+        user_msg = body["messages"][1]["content"]
+        if "File" in user_msg:
+            return _chat_reply("文件")
+        return _chat_reply("打开\n文件夹")
+
+    src_blocks = [_one_line_block((10, 12, 80, 20), "File"), _one_line_block((10, 40, 120, 20), "Open Folder")]
+    with OllamaClient(transport=httpx.MockTransport(handler)) as client:
+        done = translate_blocks(src_blocks, source_lang="en", target_lang="zh", client=client)
+    assert [b.translated_text for b in done] == ["文件", "打开文件夹"]
+    assert any("format" not in c for c in calls)
+
+
 @pytest.mark.parametrize(
     "content, done_reason, needle",
     [
-        ("not json", "stop", "不是合法 JSON"),
-        ('["只有一项"]', "stop", "数量不匹配"),
-        ('["文件", "   "]', "stop", "译文为空"),
-        ('["文件", 123]', "stop", "不是字符串"),
-        ('["文件", "打开\\n文件夹"]', "stop", "含换行"),
-        ('["文件", "打开', "length", "本批输出被截断"),
+        ("<think>only</think>", "stop", "译文为空"),
+        ("截断内容", "length", "截断"),
     ],
 )
-def test_translate_blocks_batch_failures_are_explicit(content: str, done_reason: str, needle: str):
-    src_blocks = [_one_line_block((10, 12, 80, 20), "File"), _one_line_block((10, 40, 120, 20), "Open Folder")]
+def test_translate_blocks_single_fallback_still_fails_explicitly(content: str, done_reason: str, needle: str):
+    src_blocks = [_one_line_block((10, 12, 80, 20), "File")]
     with OllamaClient(transport=httpx.MockTransport(lambda _r: _chat_reply(content, done_reason))) as client:
         with pytest.raises(LogicError) as err:
             translate_blocks(src_blocks, source_lang="en", target_lang="zh", client=client)

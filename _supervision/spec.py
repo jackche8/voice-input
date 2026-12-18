@@ -22,7 +22,7 @@ from _platform.protocol import OsName
 from _platform.system_proxy import SystemProxyReader, merge_proxy_env, read_os_system_proxy
 from _ports import LocalPorts, local_ports
 from _supervision.gpu_preflight import asr_gpu_preflight, asr_windows_cuda_preflight
-from _v3.setup_probe import ASR_VARIANTS, asr_variant, probe_asr_sidecar, probe_asr_weights, probe_ollama
+from _supervision.probes import ASR_VARIANTS, asr_variant, probe_asr_sidecar, probe_asr_weights, probe_ollama
 
 READY_TIMEOUT_S = 3.0
 DEFAULT_OLLAMA_KEEP_ALIVE = "5m"

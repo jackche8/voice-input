@@ -11,7 +11,7 @@ from _inject import ack_from_evidence
 from _linux.clipboard import SystemClipboard
 from _linux.ibus import IBusCommitter, probe_ibus_commit_support, probe_ibus_private_bus, resolve_ibus_address
 from _linux.inject_guard import InjectGuard
-from _linux.mic import play_beep
+from _platform._common import play_beep
 from _linux.modifiers import ModifierJanitor
 from _linux.paste_backend import (
     PASTE_RESTORE_DELAY_S,

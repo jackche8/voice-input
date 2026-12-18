@@ -100,6 +100,10 @@ class AppPaths:
         return self.config_root / "config.json"
 
     @property
+    def window_geometry(self) -> Path:
+        return self.config_root / "window_geometry.json"
+
+    @property
     def token(self) -> Path:
         return self.config_root / "web_input_token"
 

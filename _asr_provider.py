@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import threading
-from typing import TYPE_CHECKING
 
 import httpx
 
@@ -15,6 +14,7 @@ from _contracts import (
     ErrorCode,
     LogicError,
     RecognizeSessionCreate,
+    SessionCaptionSink,
     SessionClosedEvent,
     SessionClosedReason,
     SessionErrorEvent,
@@ -22,9 +22,6 @@ from _contracts import (
     SessionPartialEvent,
     SessionSSEEvent,
 )
-
-if TYPE_CHECKING:
-    from _v3.sessions import SessionCaptionSink
 
 _READY_TIMEOUT_S = 8.0
 _SETTLE_TIMEOUT_S = 15.0

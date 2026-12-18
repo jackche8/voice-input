@@ -21,6 +21,17 @@ REQ = ROOT / "tests" / "logic" / "requirements-l1.txt"
 API_REQ = ROOT / "tests" / "api" / "requirements-api.txt"
 NY = ZoneInfo("America/New_York")
 
+
+def _ui_desktop_extra_env() -> dict[str, str]:
+    """离屏跑桌面界面测试。Windows 的离屏插件默认不加载系统字体，不指定字体目录就量不出字宽。"""
+    env = {"QT_QPA_PLATFORM": "offscreen"}
+    if sys.platform == "win32":
+        fonts = Path(os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows") / "Fonts"
+        if fonts.is_dir():
+            env["QT_QPA_FONTDIR"] = str(fonts)
+    return env
+
+
 LAYERS = {
     "logic": {
         "tests": ROOT / "tests" / "logic",
@@ -69,9 +80,10 @@ LAYERS = {
         "gate": ROOT / ".pp" / "gate" / "ui_desktop",
         "pytest_tmp": ROOT / ".pp" / "tmp" / "ui_desktop" / "pytest",
         "export_openapi": False,
-        "extra_env": {"QT_QPA_PLATFORM": "offscreen"},
+        "extra_env": _ui_desktop_extra_env(),
     },
 }
+
 
 ALL_LAYERS = ("logic", "business", "api", "platform", "hotkey", "sidecar", "integration", "ui", "ui_desktop")
 
@@ -105,9 +117,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _isolated_venv_bins() -> tuple[Path, Path]:
+    """隔离环境的解释器与 pytest。Windows 虚拟环境在 Scripts 下，其余平台在 bin 下。"""
+    if sys.platform == "win32":
+        return VENV / "Scripts" / "python.exe", VENV / "Scripts" / "pytest.exe"
+    return VENV / "bin" / "python", VENV / "bin" / "pytest"
+
+
 def resolve_python(*, bootstrap: bool) -> Path:
-    py = VENV / "bin" / "python"
-    pytest_bin = VENV / "bin" / "pytest"
+    py, pytest_bin = _isolated_venv_bins()
     if bootstrap:
         if not py.exists():
             log(f"[{now()}] creating isolated test venv at {VENV} (not project .venv)")

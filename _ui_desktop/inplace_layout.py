@@ -45,19 +45,35 @@ def _reference_metrics() -> QFontMetricsF:
     return QFontMetricsF(theme.make_font(pixel_size=theme.OCR_REFERENCE_FONT_PX))
 
 
+def _median(values: Sequence[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return float(ordered[mid]) if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
 def block_font_px(lines: Sequence[OcrTextLine], reference: QFontMetricsF) -> int:
-    """块的原字号：每行「行框高 / 参考字号下紧框高 × 参考字号」的中位数，不小于 OCR_MIN_FONT_PX。"""
-    sizes = sorted(
-        line.bbox[3] / ink.height() * theme.OCR_REFERENCE_FONT_PX
-        for line in lines
-        for ink in (reference.tightBoundingRect(line.text),)
-        if ink.height() > 0
-    )
-    if not sizes:
+    """块的原字号：跳过极矮符号行防止分母塌缩，并限制在 [OCR_MIN_FONT_PX, 行框中位高 × OCR_MAX_FONT_HEIGHT_RATIO]。"""
+    inks = [(line, reference.tightBoundingRect(line.text).height()) for line in lines]
+    measurable = [(line, ink_h) for line, ink_h in inks if ink_h > 0]
+    if not measurable:
         raise ValueError(f"块内各行都没有可测量的墨迹：{[line.text for line in lines]!r}")
-    mid = len(sizes) // 2
-    median = sizes[mid] if len(sizes) % 2 else (sizes[mid - 1] + sizes[mid]) / 2
-    return max(theme.OCR_MIN_FONT_PX, round(median))
+
+    normal_ink_h = reference.tightBoundingRect("Hg中").height()
+    if normal_ink_h <= 0:
+        normal_ink_h = reference.capHeight() or (theme.OCR_REFERENCE_FONT_PX * 0.72)
+    min_normal_ink = normal_ink_h * theme.OCR_MIN_INK_HEIGHT_RATIO
+
+    sizes = [
+        line.bbox[3] / ink_h * theme.OCR_REFERENCE_FONT_PX
+        for line, ink_h in measurable
+        if ink_h >= min_normal_ink
+    ]
+    if not sizes:
+        sizes = [line.bbox[3] / normal_ink_h * theme.OCR_REFERENCE_FONT_PX for line, _ in measurable]
+
+    median_bbox_h = _median([float(line.bbox[3]) for line, _ in measurable])
+    max_px = max(theme.OCR_MIN_FONT_PX, round(median_bbox_h * theme.OCR_MAX_FONT_HEIGHT_RATIO))
+    return max(theme.OCR_MIN_FONT_PX, min(max_px, round(_median(sizes))))
 
 
 def _line_baseline(line: OcrTextLine, font_px: int, reference: QFontMetricsF) -> float:

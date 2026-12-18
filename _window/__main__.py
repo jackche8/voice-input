@@ -22,6 +22,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cert", required=True)
     parser.add_argument("--title", default="Ollama Voice Input")
     parser.add_argument("--backend", choices=("auto", "webkit_gtk", "pywebview"), default="auto")
+    parser.add_argument("--geometry-file", default=None)
     args = parser.parse_args(argv)
     parts = urlsplit(args.url)
     if parts.scheme != "https" or parts.hostname != TRUSTED_HOST:

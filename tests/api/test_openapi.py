@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from _paths import default_app_paths
+from _v3.production import compose_production_runtime
 from _v3.runtime import assert_sandbox_path
 from _v3_app import (
     build_sandbox_runtime,
-    compose_production_runtime,
     create_app,
     export_openapi_document,
 )

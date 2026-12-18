@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import time
 import urllib.parse
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -116,7 +117,11 @@ def _portal_screenshot_sync(timeout_s: float = 15.0) -> ScreenCapture:
     if not uri:
         raise RuntimeError("Wayland Portal Screenshot 未返回 URI")
     parsed = urllib.parse.urlparse(str(uri))
-    file_path = Path(urllib.parse.unquote(parsed.path or str(uri)))
+    raw_path = urllib.parse.unquote(parsed.path or "")
+    if parsed.scheme == "file" and raw_path:
+        file_path = Path(urllib.request.url2pathname(raw_path))
+    else:
+        file_path = Path(raw_path or str(uri))
     if not file_path.is_file():
         raise RuntimeError(f"Wayland Portal Screenshot 文件不存在: {file_path}")
     try:

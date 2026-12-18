@@ -133,11 +133,13 @@ def test_window_command_uses_internal_window_flag_when_frozen(tmp_path):
     assert window_command(paths, "https://127.0.0.1:17945", "/setup", frozen=False, executable="/py") == [
         "/py", "-m", "_window", "--url", "https://127.0.0.1:17945/setup", "--cert", str(paths.cert),
         "--title", APP_DISPLAY_NAME,
+        "--geometry-file", str(paths.window_geometry),
     ]
     assert window_command(paths, "https://127.0.0.1:17945", "/setup", frozen=True,
                           executable="/app/ollama-voice-input") == [
         "/app/ollama-voice-input", INTERNAL_WINDOW_FLAG, "--url", "https://127.0.0.1:17945/setup",
         "--cert", str(paths.cert), "--title", APP_DISPLAY_NAME,
+        "--geometry-file", str(paths.window_geometry),
     ]
 
 
@@ -694,7 +696,13 @@ def test_external_links_policy_and_webkit_gtk_signal_wiring(monkeypatch):
         RESPONSE = 2
 
     fake_webkit = types.SimpleNamespace(PolicyDecisionType=_PolicyDecisionType)
-    fake_repo = types.SimpleNamespace(Gio=object(), GLib=object(), Gtk=object(), WebKit2=fake_webkit)
+    fake_repo = types.SimpleNamespace(
+        Gdk=types.SimpleNamespace(WindowState=types.SimpleNamespace(MAXIMIZED=4)),
+        Gio=object(),
+        GLib=object(),
+        Gtk=object(),
+        WebKit2=fake_webkit,
+    )
     fake_gi = types.ModuleType("gi")
     fake_gi.require_version = lambda *_a: None  # type: ignore[attr-defined]
     fake_gi.repository = fake_repo  # type: ignore[attr-defined]
